@@ -11,7 +11,7 @@ import { stdin, stdout } from "node:process";
 import chalk from "chalk";
 import { WefterConfigSchema } from "../config/wefter-config-schema.js";
 import { runTransactionalSync } from "../utils/transactional-sync.js";
-import { CLI_VERSION, CORE_VERSION } from "../internal/version.js";
+import { CLI_VERSION, CORE_VERSION, DEVTOOLS_VERSION } from "../internal/version.js";
 
 /** Package managers `init` can detect. */
 export type PackageManager = "npm" | "yarn" | "pnpm";
@@ -23,6 +23,7 @@ export type PromptFn = (question: string, defaultValue: string) => Promise<strin
 export interface InitVersions {
   coreVersion?: string;
   cliVersion?: string;
+  devtoolsVersion?: string;
 }
 
 /** What `init` wrote and the answers it used. */
@@ -152,7 +153,9 @@ function readPackageJson(projectDir: string): Record<string, unknown> {
 function findExistingWefterDeps(pkg: Record<string, unknown>): string[] {
   const deps = (pkg.dependencies as Record<string, string> | undefined) ?? {};
   const devDeps = (pkg.devDependencies as Record<string, string> | undefined) ?? {};
-  return ["@wefterjs/core", "@wefterjs/cli"].filter((name) => deps[name] !== undefined || devDeps[name] !== undefined);
+  return ["@wefterjs/core", "@wefterjs/cli", "@wefterjs/devtools"].filter(
+    (name) => deps[name] !== undefined || devDeps[name] !== undefined,
+  );
 }
 
 /** Variables `init` would write that `.env` already defines. */
@@ -163,8 +166,11 @@ function findEnvKeyConflicts(projectDir: string): string[] {
   return ENV_KEYS.filter((key) => new RegExp(`^${key}=`, "m").test(content));
 }
 
-/** Adds core as a dependency and the CLI as a dev dependency. */
-function updatePackageJson(projectDir: string, versions: { coreVersion: string; cliVersion: string }): void {
+/** Adds core as a dependency and the CLI + devtools as dev dependencies. */
+function updatePackageJson(
+  projectDir: string,
+  versions: { coreVersion: string; cliVersion: string; devtoolsVersion: string },
+): void {
   const pkgPath = join(projectDir, "package.json");
   const pkg = readPackageJson(projectDir);
   pkg.dependencies = {
@@ -174,6 +180,7 @@ function updatePackageJson(projectDir: string, versions: { coreVersion: string; 
   pkg.devDependencies = {
     ...((pkg.devDependencies as Record<string, string> | undefined) ?? {}),
     "@wefterjs/cli": versions.cliVersion,
+    "@wefterjs/devtools": versions.devtoolsVersion,
   };
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
 }
@@ -234,15 +241,20 @@ function appendGitignore(projectDir: string, outputDir = DEFAULT_BUILD_OUTPUT): 
  */
 export async function init(
   projectDir: string,
-  versions: InitVersions | string = { coreVersion: CORE_VERSION, cliVersion: CLI_VERSION },
+  versions: InitVersions | string = {
+    coreVersion: CORE_VERSION,
+    cliVersion: CLI_VERSION,
+    devtoolsVersion: DEVTOOLS_VERSION,
+  },
   promptFn?: PromptFn,
 ): Promise<InitResult> {
-  const resolvedVersions: { coreVersion: string; cliVersion: string } =
+  const resolvedVersions: { coreVersion: string; cliVersion: string; devtoolsVersion: string } =
     typeof versions === "string"
-      ? { coreVersion: versions, cliVersion: versions }
+      ? { coreVersion: versions, cliVersion: versions, devtoolsVersion: versions }
       : {
           coreVersion: versions.coreVersion ?? CORE_VERSION,
           cliVersion: versions.cliVersion ?? CLI_VERSION,
+          devtoolsVersion: versions.devtoolsVersion ?? DEVTOOLS_VERSION,
         };
 
   const configPath = join(projectDir, "wefter.config.json");

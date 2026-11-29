@@ -40,6 +40,7 @@ describe("init", () => {
     const pkg = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf-8"));
     expect(pkg.dependencies["@wefterjs/core"]).toBe("1.2.3");
     expect(pkg.devDependencies["@wefterjs/cli"]).toBe("1.2.3");
+    expect(pkg.devDependencies["@wefterjs/devtools"]).toBe("1.2.3");
 
     const env = readFileSync(join(projectDir, ".env"), "utf-8");
     expect(env).toContain("WEFTER_APP_ID=dev.local.my_cool_app");
@@ -55,6 +56,7 @@ describe("init", () => {
     const pkg = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf-8"));
     expect(pkg.dependencies["@wefterjs/core"]).toBe("0.0.1");
     expect(pkg.devDependencies["@wefterjs/cli"]).toBe("0.0.2");
+    expect(pkg.devDependencies["@wefterjs/devtools"]).toBeDefined();
   });
 
   it("defaults to hardcoded package versions when version argument is omitted", async () => {
@@ -65,6 +67,7 @@ describe("init", () => {
     const pkg = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf-8"));
     expect(pkg.dependencies["@wefterjs/core"]).toBeDefined();
     expect(pkg.devDependencies["@wefterjs/cli"]).toBeDefined();
+    expect(pkg.devDependencies["@wefterjs/devtools"]).toBeDefined();
   });
 
   it("detects the package manager from the sole lockfile present", async () => {

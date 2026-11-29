@@ -1,6 +1,6 @@
 {
   "name": "@wefterjs/frame",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "description": "Lets a website embedded in a Wefter app (in an iframe or a web window) call the app and exchange events with it.",
   "private": true,
   "type": "module",
