@@ -1,0 +1,58 @@
+name: Publish Devtools (@wefterjs/devtools)
+
+on:
+  workflow_dispatch:
+    inputs:
+      beta:
+        description: "Publish as beta (--tag beta)"
+        required: true
+        type: boolean
+        default: false
+
+jobs:
+  publish:
+    name: Publish @wefterjs/devtools
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build & test @wefterjs/devtools
+        run: |
+          pnpm --filter @wefterjs/devtools... build
+          pnpm --filter @wefterjs/devtools test
+
+      - name: Unmark private for publish
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "packages/devtools/package.json";
+            const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+            pkg.private = false;
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+          '
+
+      - name: Publish to npm (beta)
+        if: inputs.beta
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: pnpm --filter @wefterjs/devtools publish --no-git-checks --access public --tag beta
+
+      - name: Publish to npm (production)
+        if: ${{ !inputs.beta }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: pnpm --filter @wefterjs/devtools publish --no-git-checks --access public
