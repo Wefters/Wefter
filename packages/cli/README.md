@@ -12,8 +12,7 @@
 
   <p>
     <a href="https://wefter.dev/cli"><strong>CLI reference</strong></a> ·
-    <a href="https://github.com/Wefters/Wefter">Wefter monorepo</a> ·
-    <a href="https://discord.gg/wefter">Discord</a>
+    <a href="https://github.com/Wefters/Wefter">Wefter monorepo</a>
   </p>
 </div>
 

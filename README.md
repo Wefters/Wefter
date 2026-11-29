@@ -11,12 +11,10 @@
     <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square"></a>
     <img alt="Node" src="https://img.shields.io/badge/node-%3E%3D18-339933?style=flat-square&logo=node.js&logoColor=white">
     <img alt="pnpm" src="https://img.shields.io/badge/pnpm-workspace-F69220?style=flat-square&logo=pnpm&logoColor=white">
-    <a href="https://discord.gg/wefter"><img alt="Discord" src="https://img.shields.io/badge/Discord-join-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   </p>
 
   <p>
     <a href="https://wefter.dev"><strong>Documentation</strong></a> ·
-    <a href="https://discord.gg/wefter">Discord</a> ·
     <a href="https://github.com/Wefters/Docs">Docs source</a>
   </p>
 </div>
@@ -86,7 +84,6 @@ pnpm test    # runs unit test suites
 ## Community
 
 - Documentation: [wefter.dev](https://wefter.dev)
-- Discord: [discord.gg/wefter](https://discord.gg/wefter)
 - GitHub issues: [github.com/Wefters/Wefter](https://github.com/Wefters/Wefter)
 
 ## License

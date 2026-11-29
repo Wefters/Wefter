@@ -1,6 +1,6 @@
 {
   "name": "@wefterjs/devtools",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "main": "dist/plugin.js",

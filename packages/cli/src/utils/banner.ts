@@ -49,7 +49,6 @@ export function printInitSuccessSummary(info: InitSuccessInfo): void {
 
   console.log(chalk.bold("  Community & Resources:"));
   console.log(`    📖 ${chalk.bold("Docs:")}    ${chalk.underline.cyan("https://wefter.dev")}`);
-  console.log(`    💬 ${chalk.bold("Discord:")} ${chalk.underline.cyan("https://discord.gg/wefter")}`);
   console.log(
     `    ⭐ ${chalk.bold("GitHub:")}  ${chalk.underline.cyan("https://github.com/Wefters/Wefter")} ${chalk.yellow("(Star us on GitHub!)")}\n`,
   );
