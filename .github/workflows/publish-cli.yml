@@ -10,8 +10,8 @@ on:
         default: false
 
 jobs:
-  publish:
-    name: Publish @wefterjs/cli
+  prepare:
+    name: Build & Test @wefterjs/cli
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -23,8 +23,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: "https://registry.npmjs.org"
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
@@ -35,7 +34,32 @@ jobs:
           pnpm --filter @wefterjs/cli... build
           pnpm --filter @wefterjs/cli test
 
-      - name: Unmark private for publish
+  publish:
+    name: Publish @wefterjs/cli
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.beta && 'npm-beta' || 'npm-production' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: "https://registry.npmjs.org"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Unmark private & build
         run: |
           node -e '
             const fs = require("fs");
@@ -44,15 +68,14 @@ jobs:
             pkg.private = false;
             fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
           '
+          pnpm --filter @wefterjs/cli... build
 
-      - name: Publish to npm (beta)
+      - name: Publish to npm via OIDC (beta)
         if: inputs.beta
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: pnpm --filter @wefterjs/cli publish --no-git-checks --access public --tag beta
+        working-directory: packages/cli
+        run: npm publish --provenance --access public --tag beta
 
-      - name: Publish to npm (production)
+      - name: Publish to npm via OIDC (production)
         if: ${{ !inputs.beta }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: pnpm --filter @wefterjs/cli publish --no-git-checks --access public
+        working-directory: packages/cli
+        run: npm publish --provenance --access public
