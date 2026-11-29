@@ -1,16 +1,12 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../../Logo/Dark/Icon.svg">
-    <source media="(prefers-color-scheme: light)" srcset="../../Logo/Light/Icon.svg">
-    <img alt="Wefter" src="../../Logo/Light/Icon.svg" width="72">
-  </picture>
+  <img alt="Wefter" src="https://raw.githubusercontent.com/Wefters/Wefter/master/Logo/Light/Icon.svg" width="72">
 
   <h1>@wefterjs/registry-codegen</h1>
   <p><strong>Code generation and native project weaving engine for Wefter.</strong></p>
 
   <p>
-    <img alt="Version" src="https://img.shields.io/badge/version-0.0.1-blue?style=flat-square">
-    <a href="../../LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
+    <img alt="Version" src="https://img.shields.io/badge/version-1.0.0-blue?style=flat-square">
+    <a href="https://github.com/Wefters/Wefter/blob/master/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
     <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white">
   </p>
 
