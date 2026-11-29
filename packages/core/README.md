@@ -1,5 +1,5 @@
 <div align="center">
-  <img alt="Wefter" src="https://raw.githubusercontent.com/Wefters/Wefter/master/Logo/Light/Icon.svg" width="72">
+  <img alt="Wefter" src="https://raw.githubusercontent.com/Wefters/Wefter/master/Logo/Light/Logo.svg" width="280">
 
   <h1>@wefterjs/core</h1>
   <p><strong>The typed JavaScript-to-native bridge runtime bundled inside Wefter applications.</strong></p>

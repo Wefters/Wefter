@@ -1,5 +1,5 @@
 <div align="center">
-  <img alt="Wefter" src="https://raw.githubusercontent.com/Wefters/Wefter/master/Logo/Light/Icon.svg" width="72">
+  <img alt="Wefter" src="https://raw.githubusercontent.com/Wefters/Wefter/master/Logo/Light/Logo.svg" width="280">
 
   <h1>@wefterjs/registry-codegen</h1>
   <p><strong>Code generation and native project weaving engine for Wefter.</strong></p>
