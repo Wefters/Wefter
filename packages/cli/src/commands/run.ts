@@ -38,6 +38,8 @@ import logger from "../utils/logger.js";
 export interface RunOptions {
   watch: boolean;
   env: string;
+  /** With `watch`, connect via the LAN IP (`server.url`) instead of `adb reverse` / `localhost`. */
+  lan?: boolean;
   /**
    * With `watch`, a dev server that is already running (`run all` shares one) instead of starting one. It is
    * left running when the run fails.
@@ -154,7 +156,11 @@ export async function run(projectDir: string, options: RunOptions): Promise<RunS
       const networkSecurityConfigPath = androidDebugNetworkSecurityConfigPath(projectDir);
       await step("Connecting the app to the dev server", async () => {
         const port = Number(new URL(server.url).port);
-        const appUrl = (await reverseAdbPort(device.serial, port)) ? localhostUrl(server.url) : server.url;
+        const appUrl = options.lan
+          ? server.url
+          : (await reverseAdbPort(device.serial, port))
+            ? localhostUrl(server.url)
+            : server.url;
         runTransactionalSync([buildGradlePath, networkSecurityConfigPath], () => {
           injectNetworkSecurityException(networkSecurityConfigPath, new URL(appUrl).hostname);
           injectDevServerUrl(buildGradlePath, appUrl);
@@ -220,12 +226,12 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
   try {
     if (options.watch) {
       devServer = options.devServer ?? (await startWatchServer(projectDir));
-      const appUrl = localhostUrl(devServer.url);
+      const appUrl = options.lan ? devServer.url : localhostUrl(devServer.url);
       const buildConfigPath = iosBuildConfigPath(projectDir);
       const infoPlistPath = iosInfoPlistPath(projectDir);
       await step("Connecting the app to the dev server", () =>
         runTransactionalSync([buildConfigPath, infoPlistPath], () => {
-          injectNetworkSecurityExceptionIos(infoPlistPath, "localhost");
+          injectNetworkSecurityExceptionIos(infoPlistPath, new URL(appUrl).hostname);
           injectDevServerUrlIos(buildConfigPath, appUrl);
         }),
       );
@@ -320,7 +326,12 @@ export async function runAll(projectDir: string, options: RunAllOptions): Promis
 
   const startedAt = Date.now();
   const devServer = options.watch ? await startWatchServer(projectDir) : null;
-  const shared: RunOptions = { watch: options.watch, env: options.env, devServer: devServer ?? undefined };
+  const shared: RunOptions = {
+    watch: options.watch,
+    env: options.env,
+    lan: options.lan,
+    devServer: devServer ?? undefined,
+  };
   const start = (platform: RunPlatform) =>
     platform === "android" ? run(projectDir, shared) : runIos(projectDir, { ...shared, simulator: options.simulator });
 

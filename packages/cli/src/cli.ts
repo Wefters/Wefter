@@ -366,6 +366,7 @@ program
   .argument("<platform>", 'target platform: "android", "ios" or "all" (both, with one dev server)')
   .argument("[projectDir]", "project root directory", process.cwd())
   .option("--watch", "enable hot reload via a local dev server", false)
+  .option("--lan", "with --watch, connect via LAN IP instead of adb reverse / localhost", false)
   .option("--env <environment>", "environment to run (from wefter.config.json)", "development")
   .option("--simulator <name>", "iOS only: xcrun simctl device name/UDID to run on")
   .option("--debug", "stream the full Xcode/Gradle/adb output instead of a progress spinner", false)
@@ -373,7 +374,7 @@ program
     async (
       platform: string,
       projectDir: string,
-      opts: { watch: boolean; env: string; simulator?: string; debug: boolean },
+      opts: { watch: boolean; lan: boolean; env: string; simulator?: string; debug: boolean },
     ) => {
       if (platform !== "android" && platform !== "ios" && platform !== "all") {
         logger.error(`Unsupported platform "${platform}". Use "android", "ios" or "all".`);
@@ -383,13 +384,15 @@ program
       configureUi({ debug: opts.debug });
       const root = resolve(projectDir);
       openRunLog(root, `run-${platform}`);
-      const flags = commonFlags(projectDir, opts.env, opts.simulator, opts.watch ? ["--watch"] : []);
+      const extraFlags = [...(opts.watch ? ["--watch"] : []), ...(opts.lan ? ["--lan"] : [])];
+      const flags = commonFlags(projectDir, opts.env, opts.simulator, extraFlags);
       const retryWithDebug = debugRetryCommand({ command: "run", platform, flags });
       try {
         if (platform === "all") {
           const failed = new Set<RunPlatform>();
           const session = await runAll(root, {
             watch: opts.watch,
+            lan: opts.lan,
             env: opts.env,
             simulator: opts.simulator,
             onPlatformFailure: (failedPlatform, err) => {
@@ -418,8 +421,8 @@ program
         }
         const session =
           platform === "android"
-            ? await run(root, { watch: opts.watch, env: opts.env })
-            : await runIos(root, { watch: opts.watch, env: opts.env, simulator: opts.simulator });
+            ? await run(root, { watch: opts.watch, lan: opts.lan, env: opts.env })
+            : await runIos(root, { watch: opts.watch, lan: opts.lan, env: opts.env, simulator: opts.simulator });
         const stop = attachRunSession(session, { retryWithDebug });
         if (session.devServer) registerCleanup(stop);
       } catch (err) {
