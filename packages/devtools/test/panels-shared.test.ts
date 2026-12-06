@@ -89,9 +89,11 @@ describe("statusAccentClass", () => {
 
 describe("copyButton", () => {
   const originalClipboard = navigator.clipboard;
+  const originalExecCommand = document.execCommand;
 
   afterEach(() => {
     Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true });
+    Object.defineProperty(document, "execCommand", { value: originalExecCommand, configurable: true });
     vi.useRealTimers();
   });
 
@@ -103,6 +105,19 @@ describe("copyButton", () => {
     btn.click();
 
     expect(writeText).toHaveBeenCalledWith("copy-me");
+  });
+
+  it("falls back to execCommand('copy') when navigator.clipboard is unavailable", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const execCommand = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+
+    const btn = copyButton(() => "fallback-text");
+    btn.click();
+    await Promise.resolve();
+
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(btn.textContent).toBe("Copied");
   });
 
   it("stops the click from bubbling, so an ancestor row-expand handler doesn't also fire", () => {

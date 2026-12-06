@@ -111,6 +111,8 @@ final class ViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        edgesForExtendedLayout = .all
+        extendedLayoutIncludesOpaqueBars = true
         view.backgroundColor = Self.launchBackground
         systemUI.onChange = { [weak self] in self?.applySystemUI() }
 
@@ -170,6 +172,8 @@ final class ViewController: UIViewController {
     private static func pinPageToScreen(_ webView: WKWebView) {
         let scrollView = webView.scrollView
         scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.contentInset = .zero
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         scrollView.bounces = false
         scrollView.alwaysBounceVertical = false
         scrollView.alwaysBounceHorizontal = false
@@ -453,14 +457,9 @@ extension ViewController: WKNavigationDelegate {
         systemUI.applyScript(to: webView)
     }
 
-    /// A page finished loading: the dev server is reachable again, and plugins get the `appReady` hook. The
-    /// web view becomes opaque again, so pages without a background of their own show white as in a browser.
+    /// A page finished loading: the dev server is reachable again, and plugins get the `appReady` hook.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if !webView.isOpaque {
-            webView.isOpaque = true
-            webView.backgroundColor = .white
-            webView.scrollView.backgroundColor = .white
-        }
+        systemUI.applyScript(to: webView)
 
         if usingDevServer {
             clearDevServerWatchdog()
