@@ -369,12 +369,20 @@ program
   .option("--lan", "with --watch, connect via LAN IP instead of adb reverse / localhost", false)
   .option("--env <environment>", "environment to run (from wefter.config.json)", "development")
   .option("--simulator <name>", "iOS only: xcrun simctl device name/UDID to run on")
+  .option("--device [name]", "iOS only: run on a connected physical iOS device (optionally by name or UDID)")
   .option("--debug", "stream the full Xcode/Gradle/adb output instead of a progress spinner", false)
   .action(
     async (
       platform: string,
       projectDir: string,
-      opts: { watch: boolean; lan: boolean; env: string; simulator?: string; debug: boolean },
+      opts: {
+        watch: boolean;
+        lan: boolean;
+        env: string;
+        simulator?: string;
+        device?: string | boolean;
+        debug: boolean;
+      },
     ) => {
       if (platform !== "android" && platform !== "ios" && platform !== "all") {
         logger.error(`Unsupported platform "${platform}". Use "android", "ios" or "all".`);
@@ -384,7 +392,15 @@ program
       configureUi({ debug: opts.debug });
       const root = resolve(projectDir);
       openRunLog(root, `run-${platform}`);
-      const extraFlags = [...(opts.watch ? ["--watch"] : []), ...(opts.lan ? ["--lan"] : [])];
+      const extraFlags = [
+        ...(opts.watch ? ["--watch"] : []),
+        ...(opts.lan ? ["--lan"] : []),
+        ...(opts.device === true
+          ? ["--device"]
+          : typeof opts.device === "string"
+            ? ["--device", JSON.stringify(opts.device)]
+            : []),
+      ];
       const flags = commonFlags(projectDir, opts.env, opts.simulator, extraFlags);
       const retryWithDebug = debugRetryCommand({ command: "run", platform, flags });
       try {
@@ -395,6 +411,7 @@ program
             lan: opts.lan,
             env: opts.env,
             simulator: opts.simulator,
+            device: opts.device,
             onPlatformFailure: (failedPlatform, err) => {
               failed.add(failedPlatform);
               printFailure(`Couldn't run the ${runPlatformLabel(failedPlatform)} app`, err, retryWithDebug);
@@ -422,7 +439,13 @@ program
         const session =
           platform === "android"
             ? await run(root, { watch: opts.watch, lan: opts.lan, env: opts.env })
-            : await runIos(root, { watch: opts.watch, lan: opts.lan, env: opts.env, simulator: opts.simulator });
+            : await runIos(root, {
+                watch: opts.watch,
+                lan: opts.lan,
+                env: opts.env,
+                simulator: opts.simulator,
+                device: opts.device,
+              });
         const stop = attachRunSession(session, { retryWithDebug });
         if (session.devServer) registerCleanup(stop);
       } catch (err) {

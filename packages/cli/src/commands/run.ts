@@ -14,6 +14,12 @@ import { resolveLanIp } from "../devserver/lan-ip.js";
 import { injectDevServerUrl, injectNetworkSecurityException } from "../native/inject-dev-server.js";
 import { injectDevServerUrlIos, injectNetworkSecurityExceptionIos } from "../native/inject-dev-server-ios.js";
 import { bootSimulator, installIosApp, launchIosApp, resolveSimulator, restartIosApp } from "../native/ios-run.js";
+import {
+  installIosDeviceApp,
+  launchIosDeviceApp,
+  resolvePhysicalIosDevice,
+  restartIosDeviceApp,
+} from "../native/ios-device.js";
 import { checkInfoPlistPermissionKeys } from "../native/check-info-plist-permissions.js";
 import {
   androidNamespace,
@@ -47,9 +53,10 @@ export interface RunOptions {
   devServer?: DevServer;
 }
 
-/** iOS run options; `simulator` picks the simulator by name or UDID. */
+/** iOS run options; `simulator` picks a simulator and `device` picks a physical iOS device. */
 export interface IosRunOptions extends RunOptions {
   simulator?: string;
+  device?: string | boolean;
 }
 
 /**
@@ -212,6 +219,10 @@ export async function run(projectDir: string, options: RunOptions): Promise<RunS
  * @throws {ProcessFailure} When building, installing or launching fails.
  */
 export async function runIos(projectDir: string, options: IosRunOptions): Promise<RunSession> {
+  if (options.device && options.simulator) {
+    throw new Error("Pass either --device or --simulator, not both.");
+  }
+
   const config = loadWefterConfig(projectDir);
   const environment = environmentOf(config, options.env);
   assertSynced(projectDir);
@@ -226,7 +237,8 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
   try {
     if (options.watch) {
       devServer = options.devServer ?? (await startWatchServer(projectDir));
-      const appUrl = options.lan ? devServer.url : localhostUrl(devServer.url);
+      const useLan = Boolean(options.lan || options.device);
+      const appUrl = useLan ? devServer.url : localhostUrl(devServer.url);
       const buildConfigPath = iosBuildConfigPath(projectDir);
       const infoPlistPath = iosInfoPlistPath(projectDir);
       await step("Connecting the app to the dev server", () =>
@@ -244,8 +256,42 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
       );
     }
 
-    const simulator = await resolveSimulator(options.simulator);
     const bundleId = iosBundleId(config, options.env);
+
+    if (options.device) {
+      const physicalDevice = await resolvePhysicalIosDevice(options.device);
+
+      const buildInstallLaunch = async () => {
+        const { appPath } = await step(`Building iOS app (${options.env})`, (s) =>
+          buildIos(projectDir, config, options.env, false, { device: physicalDevice.udid, onProgress: s.detail }),
+        );
+        await step(`Installing on ${physicalDevice.name}`, () => installIosDeviceApp(appPath, physicalDevice.id));
+        await step("Launching app", () => launchIosDeviceApp(bundleId, physicalDevice.id));
+      };
+
+      const startedAt = Date.now();
+      await buildInstallLaunch();
+      const buildMs = Date.now() - startedAt;
+      const devtoolsUrl = devServer ? await devServer.devtoolsUrl : null;
+
+      await runHook(projectDir, "run", "after", { platform: "ios", environment: options.env });
+
+      return {
+        platform: "ios",
+        appName: environment.appName,
+        targetName: physicalDevice.name,
+        devServer,
+        devtoolsUrl,
+        buildMs,
+        rebuild: async () => {
+          assertSynced(projectDir);
+          await buildInstallLaunch();
+        },
+        restartApp: () => restartIosDeviceApp(bundleId, physicalDevice.id),
+      };
+    }
+
+    const simulator = await resolveSimulator(options.simulator);
 
     const buildInstallLaunch = async () => {
       const { appPath } = await step(`Building iOS app (${options.env})`, (s) =>
@@ -333,7 +379,9 @@ export async function runAll(projectDir: string, options: RunAllOptions): Promis
     devServer: devServer ?? undefined,
   };
   const start = (platform: RunPlatform) =>
-    platform === "android" ? run(projectDir, shared) : runIos(projectDir, { ...shared, simulator: options.simulator });
+    platform === "android"
+      ? run(projectDir, shared)
+      : runIos(projectDir, { ...shared, simulator: options.simulator, device: options.device });
 
   const running = new Map<RunPlatform, RunSession>();
   /** Starts each of `toStart` in turn; returns the errors of those that failed. */

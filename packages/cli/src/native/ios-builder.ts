@@ -16,11 +16,13 @@ export interface IosBuildResult {
 }
 
 /**
- * Options for {@link buildIos}. `simulator` is a simulator name or UDID to build for; `version` stamps the
- * app; `clean` removes earlier build products first.
+ * Options for {@link buildIos}. `simulator` is a simulator name or UDID to build for; `device` is a
+ * physical iOS device UDID to build for; `version` stamps the app; `clean` removes earlier build products
+ * first.
  */
 export interface IosBuildOptions {
   simulator?: string;
+  device?: string;
   onProgress?: (detail: string) => void;
   version?: { version: string; buildNumber: number };
   clean?: boolean;
@@ -35,8 +37,9 @@ function capitalize(s: string): string {
 const SIMULATOR_UDID_PATTERN = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 
 /**
- * Builds the app for the iOS simulator with xcodebuild, using the `<Debug|Release>-<Env>` configuration.
- * Release builds get the signing settings. Progress is reported through `onProgress`.
+ * Builds the app for an iOS simulator or physical device with xcodebuild, using the `<Debug|Release>-<Env>`
+ * configuration. Release and physical-device builds get the signing settings. Progress is reported through
+ * `onProgress`.
  *
  * @throws {ProcessFailure} When the build fails, with the compiler errors and hints.
  */
@@ -52,12 +55,17 @@ export async function buildIos(
   const projectRoot = iosProjectRootDir(projectDir);
   const xcodeProjectPath = iosXcodeProjectPath(projectDir);
   const derivedDataPath = join(projectRoot, "build");
+  const isPhysicalDevice = Boolean(options.device);
 
-  const destination = options.simulator
-    ? SIMULATOR_UDID_PATTERN.test(options.simulator)
-      ? `platform=iOS Simulator,id=${options.simulator}`
-      : `platform=iOS Simulator,name=${options.simulator}`
-    : "generic/platform=iOS Simulator";
+  const destination = options.device
+    ? `platform=iOS,id=${options.device}`
+    : options.simulator
+      ? SIMULATOR_UDID_PATTERN.test(options.simulator)
+        ? `platform=iOS Simulator,id=${options.simulator}`
+        : `platform=iOS Simulator,name=${options.simulator}`
+      : "generic/platform=iOS Simulator";
+
+  const signingArgs = release || isPhysicalDevice ? iosSigningBuildSettings(config, projectDir) : [];
 
   const args = [
     "-project",
@@ -70,9 +78,10 @@ export async function buildIos(
     destination,
     "-derivedDataPath",
     derivedDataPath,
+    ...(isPhysicalDevice && !release ? ["-allowProvisioningUpdates"] : []),
     ...(options.clean ? ["clean"] : []),
     "build",
-    ...(release ? iosSigningBuildSettings(config, projectDir) : []),
+    ...signingArgs,
     ...(options.version ? versionBuildSettings(options.version) : []),
   ];
 
@@ -88,13 +97,14 @@ export async function buildIos(
     },
   });
 
-  const appPath = resolveAppPath(derivedDataPath, configuration);
+  const appPath = resolveAppPath(derivedDataPath, configuration, isPhysicalDevice);
   return { appPath, sizeBytes: directorySize(appPath) };
 }
 
 /** Finds the `.app` bundle xcodebuild produced. */
-function resolveAppPath(derivedDataPath: string, configuration: string): string {
-  const productsDir = join(derivedDataPath, "Build/Products", `${configuration}-iphonesimulator`);
+function resolveAppPath(derivedDataPath: string, configuration: string, isPhysicalDevice: boolean): string {
+  const sdkSuffix = isPhysicalDevice ? "iphoneos" : "iphonesimulator";
+  const productsDir = join(derivedDataPath, "Build/Products", `${configuration}-${sdkSuffix}`);
   if (!existsSync(productsDir)) {
     throw new Error(`No build products directory found at ${productsDir} after build`);
   }
