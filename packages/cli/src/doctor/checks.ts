@@ -5,6 +5,7 @@
 
 import { exec } from "node:child_process";
 import { REQUIREMENTS } from "../config/requirements.js";
+import { listPhysicalIosDevices } from "../native/ios-device.js";
 
 /** Runs a shell command and resolves with its output. */
 function execAsync(command: string): Promise<{ stdout: string; stderr: string }> {
@@ -218,6 +219,50 @@ export async function checkSimulatorAvailable(): Promise<CheckResult> {
   }
 }
 
+/** Checks whether a paired physical iOS device is available for `wefter run ios --device` (non-blocking). */
+export async function checkPhysicalIosDevice(): Promise<CheckResult> {
+  if (!isMacOS()) {
+    return { name: "Physical iOS device", passed: false, fix: "requires macOS" };
+  }
+  try {
+    const devices = await listPhysicalIosDevices();
+    if (devices.length === 0) {
+      return {
+        name: "Physical iOS device",
+        passed: true,
+        warning: true,
+        detail: "none connected",
+        fix: "connect an iPhone via USB, unlock it, and tap 'Trust This Computer' to use `wefter run ios --device`",
+      };
+    }
+    const disabledDevMode = devices.find(
+      (d) => d.developerModeStatus !== undefined && d.developerModeStatus !== "enabled",
+    );
+    if (disabledDevMode) {
+      return {
+        name: "Physical iOS device",
+        passed: true,
+        warning: true,
+        detail: `${disabledDevMode.name} (Developer Mode disabled)`,
+        fix: "enable Developer Mode on your iPhone (Settings › Privacy & Security › Developer Mode) and restart it",
+      };
+    }
+    return {
+      name: "Physical iOS device",
+      passed: true,
+      detail: devices.length === 1 ? devices[0]!.name : `${devices.length} devices`,
+    };
+  } catch {
+    return {
+      name: "Physical iOS device",
+      passed: true,
+      warning: true,
+      detail: "devicectl unavailable",
+      fix: "update to Xcode 15+ to run on physical iOS devices with `wefter run ios --device`",
+    };
+  }
+}
+
 /** Runs every check in parallel. */
 export async function runAllChecks(): Promise<CheckResult[]> {
   return Promise.all([
@@ -230,5 +275,6 @@ export async function runAllChecks(): Promise<CheckResult[]> {
     checkXcodeInstalled(),
     checkXcodeCommandLineTools(),
     checkSimulatorAvailable(),
+    checkPhysicalIosDevice(),
   ]);
 }

@@ -190,7 +190,7 @@ describe("runAllChecks", () => {
 
     const results = await runAllChecks();
 
-    expect(results).toHaveLength(9);
+    expect(results).toHaveLength(10);
     expect(results.every((r) => typeof r.passed === "boolean")).toBe(true);
   });
 });
@@ -234,6 +234,16 @@ describe("iOS checks — on this (non-macOS) test machine", () => {
     const { checkSimulatorAvailable } = await import("../src/doctor/checks.js");
 
     const result = await checkSimulatorAvailable();
+
+    expect(result.passed).toBe(false);
+    expect(result.fix).toBe("requires macOS");
+  });
+
+  it("checkPhysicalIosDevice short-circuits to 'requires macOS' off Darwin", async () => {
+    if (process.platform === "darwin") return;
+    const { checkPhysicalIosDevice } = await import("../src/doctor/checks.js");
+
+    const result = await checkPhysicalIosDevice();
 
     expect(result.passed).toBe(false);
     expect(result.fix).toBe("requires macOS");

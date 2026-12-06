@@ -91,9 +91,21 @@ final class SystemUI {
           ["top", "right", "bottom", "left"].forEach(function (key) {
             root.style.setProperty("--wefter-safe-area-" + key, "env(safe-area-inset-" + key + ")");
           });
+          var head = document.head;
+          if (head) {
+            var vp = head.querySelector('meta[name="viewport"]');
+            if (!vp) {
+              vp = document.createElement("meta");
+              vp.name = "viewport";
+              vp.content = "width=device-width, initial-scale=1.0, viewport-fit=cover";
+              head.appendChild(vp);
+            } else if (!/viewport-fit\\s*=\\s*cover/i.test(vp.content || "")) {
+              vp.content = (vp.content ? vp.content + ", " : "") + "viewport-fit=cover";
+            }
+          }
           var style = document.getElementById("__wefter-ui");
           if (!css) { if (style) style.remove(); return; }
-          if (!style) { style = document.createElement("style"); style.id = "__wefter-ui"; (document.head || root).appendChild(style); }
+          if (!style) { style = document.createElement("style"); style.id = "__wefter-ui"; (head || root).appendChild(style); }
           style.textContent = css;
         })(\(Self.jsonLiteral(css)));
         """

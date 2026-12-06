@@ -84,13 +84,43 @@ export function clearButton(onClear: () => void): HTMLElement {
   return iconButton("clear", "Clear", () => onClear(), { className: "wd-clear-btn", showLabel: true });
 }
 
+/**
+ * Copies `text` via `navigator.clipboard` when available (secure contexts), falling back to a hidden
+ * `<textarea>` + `document.execCommand("copy")` on plain-HTTP LAN origins.
+ */
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall through to execCommand fallback (e.g. non-secure context or denied permission).
+    }
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  textarea.style.pointerEvents = "none";
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    if (!document.execCommand("copy")) {
+      throw new Error("execCommand('copy') returned false");
+    }
+  } finally {
+    textarea.remove();
+  }
+}
+
 /** Copies `getText()` to the clipboard and briefly shows "Copied". */
 export function copyButton(getText: () => string): HTMLElement {
   const label = h("span", { class: "wd-btn-label" }, "Copy");
   const btn = h("button", { type: "button", class: "wd-btn wd-btn-ghost wd-copy-btn" }, icon("copy"), label);
   btn.addEventListener("click", (event) => {
     event.stopPropagation();
-    navigator.clipboard.writeText(getText()).then(
+    copyText(getText()).then(
       () => {
         label.textContent = "Copied";
         btn.classList.add("done");

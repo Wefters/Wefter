@@ -154,4 +154,29 @@ describe("buildIos", () => {
       expect.any(Object),
     );
   });
+
+  it("builds for iphoneos with signing and -allowProvisioningUpdates when device is given", async () => {
+    const { buildIos } = await import("../src/native/ios-builder.js");
+    dir = mkdtempSync(join(tmpdir(), "wefter-ios-build-"));
+    const productsDir = join(dir, ".wefter/native/ios/build/Build/Products/Debug-Development-iphoneos");
+    const appDir = join(productsDir, "WefterBridge.app");
+    mkdirSync(appDir, { recursive: true });
+    writeFileSync(join(appDir, "WefterBridge"), "device binary");
+
+    fakeSpawn(0);
+    const signedConfig: WefterConfig = { ...baseConfig, signing: { ios: { teamId: "TEAM123456" } } };
+    const result = await buildIos(dir, signedConfig, "development", false, { device: "00008130-001234567890001E" });
+
+    expect(result.appPath).toBe(appDir);
+    expect(spawnMock).toHaveBeenCalledWith(
+      "xcodebuild",
+      expect.arrayContaining([
+        "-destination",
+        "platform=iOS,id=00008130-001234567890001E",
+        "-allowProvisioningUpdates",
+        "DEVELOPMENT_TEAM=TEAM123456",
+      ]),
+      expect.any(Object),
+    );
+  });
 });

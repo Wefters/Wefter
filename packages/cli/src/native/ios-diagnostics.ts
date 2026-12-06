@@ -127,3 +127,39 @@ export function diagnoseSimctl(lines: string[]): Diagnosis {
 
   return { errors, hints };
 }
+
+/**
+ * Finds errors in `xcrun devicectl` output and explains common physical iOS device issues (Developer Mode,
+ * locked/untrusted device, or launch failures).
+ */
+export function diagnoseDevicectl(lines: string[]): Diagnosis {
+  const errors: string[] = [];
+  const hints: string[] = [];
+  const text = lines.join("\n");
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^(ERROR:|Underlying error|Failed|Unable|Invalid|The operation couldn’t|.*error:)/i.test(trimmed)) {
+      addUnique(errors, trimmed);
+    }
+  }
+
+  if (/developer mode/i.test(text)) {
+    hints.push(
+      "Enable Developer Mode on your iPhone (Settings › Privacy & Security › Developer Mode), restart it, and try again.",
+    );
+  }
+  if (/locked|passcode|not paired|untrusted|not trusted/i.test(text)) {
+    hints.push("Unlock your iPhone, tap 'Trust This Computer' if prompted, and try again.");
+  }
+  if (/provisioning profile|code signature|signature.*invalid|validating.*signature/i.test(text)) {
+    hints.push(
+      "Code signing or trust failed. Sign in to your Apple team in Xcode (or configure signing.ios.teamId in wefter.config.json) and trust the developer certificate on the device.",
+    );
+  }
+  if (/not installed|bundle.*not found|failed to launch/i.test(text)) {
+    hints.push("The app couldn't be launched. Rebuild with Ctrl+R (or run again) so it's freshly installed.");
+  }
+
+  return { errors, hints };
+}
