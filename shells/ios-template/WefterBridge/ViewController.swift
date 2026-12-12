@@ -1,6 +1,11 @@
 import UIKit
 import WebKit
 
+/// A web view WebKit sees no safe area in, so the page always fills the screen.
+final class FullBleedWebView: WKWebView {
+    override var safeAreaInsets: UIEdgeInsets { .zero }
+}
+
 /// The app's only screen: a full-screen web view running the web app, an optional splash web view on top,
 /// and the bridge to native plugins.
 ///
@@ -107,6 +112,32 @@ final class ViewController: UIViewController {
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         dispatcher?.emit("__system:safeArea", SystemUI.safeArea(of: view))
+    }
+
+    /// Keeps the page drawn from the very top of the screen: no scroll inset, no obscured inset, no offset.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        [mainWebView, splashWebView].compactMap { $0 }.forEach(Self.removeTopInset)
+    }
+
+    private static func removeTopInset(_ webView: WKWebView) {
+        let scrollView = webView.scrollView
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.contentInset = .zero
+        scrollView.verticalScrollIndicatorInsets = .zero
+        if #available(iOS 26.0, *) {
+            webView.obscuredContentInsets = .zero
+            scrollView.topEdgeEffect.isHidden = true
+            scrollView.bottomEdgeEffect.isHidden = true
+            scrollView.leftEdgeEffect.isHidden = true
+            scrollView.rightEdgeEffect.isHidden = true
+        }
+        if scrollView.contentOffset.y < 0 {
+            scrollView.contentOffset = .zero
+        }
+        #if DEBUG
+        print("[Wefter] frame=\(webView.frame) inset=\(scrollView.contentInset) adjusted=\(scrollView.adjustedContentInset) offset=\(scrollView.contentOffset)")
+        #endif
     }
 
     override func viewDidLoad() {
@@ -266,7 +297,7 @@ final class ViewController: UIViewController {
         config.userContentController = userContentController
         config.mediaTypesRequiringUserActionForPlayback = SystemUI.autoplay ? [] : .audio
 
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = FullBleedWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         let geolocation = WebGeolocation(webView: webView) { [weak self] origin in
@@ -307,7 +338,7 @@ final class ViewController: UIViewController {
     /// minimum duration when it does not wait for the app, and in either case after the maximum duration.
     private func setupSplash() {
         let config = makeSchemeAwareConfiguration()
-        let splash = WKWebView(frame: .zero, configuration: config)
+        let splash = FullBleedWebView(frame: .zero, configuration: config)
         Self.pinPageToScreen(splash)
         Self.showLaunchBackground(in: splash)
         splashNavigationDelegate.onFinish = { [weak self] in self?.splashDidAppear() }
@@ -455,6 +486,7 @@ extension ViewController: WKNavigationDelegate {
         guard webView === mainWebView else { return }
         backNavigation.onPageStarted()
         systemUI.applyScript(to: webView)
+        Self.removeTopInset(webView)
     }
 
     /// A page finished loading: the dev server is reachable again, and plugins get the `appReady` hook.
