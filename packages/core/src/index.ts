@@ -49,7 +49,7 @@ export {
   type Supported,
 } from "./internal/system-ui.js";
 
-import './internal/safe-area-vars.js'
+import "./internal/safe-area-vars.js";
 
 import "./internal/devtools/console-patch.js";
 import "./internal/devtools/uncaught.js";
