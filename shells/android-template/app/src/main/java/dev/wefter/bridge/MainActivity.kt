@@ -43,6 +43,8 @@ private const val BLANK_URL = "about:blank"
 private val FRAME_SCHEMES = setOf("http", "https", "about", "data", "blob")
 /** How often the web renderer may crash before giving up and showing a fallback message. */
 private const val MAX_RENDER_PROCESS_RETRIES = 3
+/** Crashes further apart than this are counted from zero again. */
+private const val RENDER_PROCESS_CRASH_WINDOW_MS = 60_000L
 
 private const val SPLASH_FADE_TRANSITION_MS = 200L
 /** How long to wait for the dev server before treating it as unreachable. */
@@ -90,6 +92,7 @@ class MainActivity : AppCompatActivity() {
 
     private var usingDevServer = false
     private var renderProcessCrashCount = 0
+    private var lastRenderProcessCrashAt = 0L
 
     private lateinit var runtimePermissions: RuntimePermissions
     private lateinit var chromeClient: WefterChromeClient
@@ -557,15 +560,27 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    /** Replaces the web view after its renderer crashes, up to a limit. */
+                    /**
+                     * Replaces the web view after its renderer is gone. Only real crashes count toward the
+                     * fallback message, and only when they come within a minute of each other: Android also
+                     * ends the renderer of an app in the background to free memory, and that is not a crash.
+                     */
                     override fun onRenderProcessGone(
                             view: WebView,
                             detail: RenderProcessGoneDetail
                     ): Boolean {
+                        val lastUrl = view.url?.let(Uri::parse)?.takeIf(::isOwnOrigin)
                         root.removeView(view)
                         view.destroy()
 
-                        renderProcessCrashCount++
+                        if (detail.didCrash()) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastRenderProcessCrashAt > RENDER_PROCESS_CRASH_WINDOW_MS) {
+                                renderProcessCrashCount = 0
+                            }
+                            lastRenderProcessCrashAt = now
+                            renderProcessCrashCount++
+                        }
                         if (renderProcessCrashCount > MAX_RENDER_PROCESS_RETRIES) {
                             showRendererDeadFallback()
                         } else {
@@ -578,7 +593,14 @@ class MainActivity : AppCompatActivity() {
                                             ViewGroup.LayoutParams.MATCH_PARENT
                                     )
                             )
-                            loadInitialContent(preferDevServer = usingDevServer)
+                            if (lastUrl != null) {
+                                // Back to the page the user was on, not the start screen like nothing happened.
+                                usingDevServer = lastUrl.host == devServerHost && isDevServerBuild()
+                                if (usingDevServer) armDevServerWatchdog()
+                                webView.loadUrl(lastUrl.toString())
+                            } else {
+                                loadInitialContent(preferDevServer = usingDevServer)
+                            }
                         }
                         return true
                     }
