@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { sync } from "../src/commands/sync.js";
+import { eject } from "../src/commands/eject.js";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__");
 const brokenProjectFixtureDir = join(fixturesDir, "broken-project");
@@ -606,5 +607,653 @@ describe("sync — iOS", () => {
       "CODE_SIGN_ENTITLEMENTS = WefterBridge/Entitlements-production.entitlements",
     );
     expect(existsSync(join(iosAppDir, "Entitlements-production.entitlements"))).toBe(true);
+  });
+});
+
+describe("sync: plugin compatibility", () => {
+  /** Merges fields into a test-project plugin's plugin.json. */
+  function editPluginJson(plugin: string, fields: Record<string, unknown>): void {
+    const path = join(projectDir, "plugins", plugin, "plugin.json");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf-8")), ...fields }));
+  }
+
+  it("warns once about plugins without a wefter range, and passes plugins whose range includes the CLI", async () => {
+    editPluginJson("ping-test", { wefter: ">=1.0 <2" });
+
+    const result = await sync(projectDir);
+
+    expect(result.warnings).toContain(
+      'Plugin "device-info" doesn\'t say which Wefter CLI versions it works with ("wefter" in plugin.json).',
+    );
+    expect(result.warnings.join("\n")).not.toContain('"ping-test" doesn\'t say');
+  });
+
+  it("fails before touching the native projects when a plugin needs another CLI version", async () => {
+    editPluginJson("device-info", { wefter: ">=99 <100" });
+
+    await expect(sync(projectDir)).rejects.toThrow(/Plugin "device-info" works with Wefter CLI >=99 <100/);
+    expect(existsSync(join(projectDir, ".wefter/native"))).toBe(false);
+  });
+
+  it("fails when a plugin uses a plugin.json format this CLI doesn't know", async () => {
+    editPluginJson("device-info", { manifestVersion: 99 });
+
+    await expect(sync(projectDir)).rejects.toThrow(/needs a newer Wefter CLI/);
+  });
+
+  it("fails when two plugins ship the same native file, naming both", async () => {
+    writeFileSync(join(projectDir, "plugins/device-info/android/Helpers.kt"), "package x\n\nclass DeviceInfoHelpers\n");
+    writeFileSync(join(projectDir, "plugins/ping-test/android/Helpers.kt"), "package x\n\nclass PingTestHelpers\n");
+
+    await expect(sync(projectDir)).rejects.toThrow(
+      /Plugins "device-info" and "ping-test" both ship android\/Helpers.kt/,
+    );
+  });
+
+  it("fails when two plugins declare the same top-level type", async () => {
+    writeFileSync(join(projectDir, "plugins/device-info/android/DeviceInfoUtils.kt"), "package x\n\nobject Utils\n");
+    writeFileSync(join(projectDir, "plugins/ping-test/android/PingTestUtils.kt"), "package x\n\nobject Utils\n");
+
+    await expect(sync(projectDir)).rejects.toThrow(/both declare a top-level type "Utils" in android\//);
+  });
+
+  it("leaves a plugin's android/ source out when its platforms list only ios", async () => {
+    mkdirSync(join(projectDir, "plugins/device-info/ios"), { recursive: true });
+    writeFileSync(
+      join(projectDir, "plugins/device-info/ios/DeviceInfoPlugin.swift"),
+      "import Foundation\nfinal class DeviceInfoPlugin: WefterPlugin {}\n",
+    );
+    editPluginJson("device-info", { platforms: ["ios"], methods: [] });
+
+    const result = await sync(projectDir);
+
+    expect(readdirSync(pluginSourceDir)).toEqual(["PingTestPlugin.kt"]);
+    expect(result.iosPluginsWithNativeSource).toEqual(["device-info"]);
+    expect(result.warnings).toContain(
+      'Plugin "device-info" doesn\'t support android: its methods reject with UNKNOWN_PLUGIN there.',
+    );
+  });
+});
+
+describe("sync: iOS entitlements and Android components from plugins", () => {
+  const iosApp = () => join(projectDir, ".wefter/native/ios/WefterBridge");
+  const iosConfig = () => join(projectDir, ".wefter/native/ios/Config");
+  const configPath = () => join(projectDir, "wefter.config.json");
+
+  /** Turns device-info into a push plugin with iOS source and the given plugin.json fields. */
+  function makePushPlugin(fields: Record<string, unknown>, plugin = "device-info"): void {
+    mkdirSync(join(projectDir, "plugins", plugin, "ios"), { recursive: true });
+    const className = plugin === "device-info" ? "DeviceInfoPlugin" : "PingTestPlugin";
+    writeFileSync(
+      join(projectDir, "plugins", plugin, "ios", `${className}.swift`),
+      `import Foundation\nfinal class ${className}: WefterPlugin {}\n`,
+    );
+    const path = join(projectDir, "plugins", plugin, "plugin.json");
+    writeFileSync(
+      path,
+      JSON.stringify({ ...JSON.parse(readFileSync(path, "utf-8")), manifestVersion: 2, methods: [], ...fields }),
+    );
+  }
+
+  function editConfig(fields: Record<string, unknown>): void {
+    writeFileSync(configPath(), JSON.stringify({ ...JSON.parse(readFileSync(configPath(), "utf-8")), ...fields }));
+  }
+
+  it("writes a plugin's entitlements for every environment and points each xcconfig at its file", async () => {
+    makePushPlugin({ ios: { entitlements: { "aps-environment": "development" } } });
+
+    const result = await sync(projectDir);
+
+    expect(result.iosEntitlements).toEqual({
+      development: { "aps-environment": "development" },
+      production: { "aps-environment": "development" },
+    });
+    for (const env of ["development", "production"]) {
+      expect(readFileSync(join(iosApp(), `Entitlements-${env}.entitlements`), "utf-8")).toContain(
+        "<key>aps-environment</key>\n\t<string>development</string>",
+      );
+      expect(readFileSync(join(iosConfig(), `Environment-${env}.xcconfig`), "utf-8")).toContain(
+        `CODE_SIGN_ENTITLEMENTS = WefterBridge/Entitlements-${env}.entitlements`,
+      );
+    }
+  });
+
+  it("lets the app override a plugin's entitlement, per environment over top level, and remove one with null", async () => {
+    makePushPlugin({ ios: { entitlements: { "aps-environment": "development", "com.example.extra": true } } });
+    const config = JSON.parse(readFileSync(configPath(), "utf-8"));
+    config.ios = { entitlements: { "com.example.extra": null } };
+    config.environments.production.ios = { entitlements: { "aps-environment": "production" } };
+    writeFileSync(configPath(), JSON.stringify(config));
+
+    const result = await sync(projectDir);
+
+    expect(result.iosEntitlements.development).toEqual({ "aps-environment": "development" });
+    expect(result.iosEntitlements.production).toEqual({ "aps-environment": "production" });
+  });
+
+  it("removes the entitlements file and setting when the plugin goes away", async () => {
+    makePushPlugin({ ios: { entitlements: { "aps-environment": "development" } } });
+    await sync(projectDir);
+    editConfig({ plugins: ["ping-test"] });
+
+    await sync(projectDir);
+
+    expect(existsSync(join(iosApp(), "Entitlements-production.entitlements"))).toBe(false);
+    expect(readFileSync(join(iosConfig(), "Environment-production.xcconfig"), "utf-8")).not.toContain(
+      "CODE_SIGN_ENTITLEMENTS",
+    );
+  });
+
+  it("fails before touching the native projects when two plugins want different values, naming both", async () => {
+    makePushPlugin({ ios: { entitlements: { "aps-environment": "development" } } });
+    makePushPlugin({ ios: { entitlements: { "aps-environment": "production" } } }, "ping-test");
+
+    await expect(sync(projectDir)).rejects.toThrow(
+      /"aps-environment": plugin "device-info" sets "development", but plugin "ping-test" sets "production"/,
+    );
+    expect(existsSync(join(projectDir, ".wefter/native"))).toBe(false);
+  });
+
+  it("warns about an entitlement Apple must approve", async () => {
+    makePushPlugin({ ios: { entitlements: { "com.apple.developer.healthkit": true } } });
+
+    const result = await sync(projectDir);
+
+    expect(result.warnings).toContain(
+      'iOS entitlement "com.apple.developer.healthkit" (development, production) needs Apple\'s approval: request ' +
+        "it for the App ID in your Apple Developer account before signing.",
+    );
+  });
+
+  it("weaves a plugin's service and boot receiver into AndroidManifest.xml", async () => {
+    writeFileSync(
+      join(projectDir, "plugins/device-info/android/DeviceInfoReceivers.kt"),
+      "package x\n\nclass DeviceInfoMessagingService\nclass DeviceInfoBootReceiver\n",
+    );
+    makePushPlugin({
+      permissions: { android: ["android.permission.INTERNET", "android.permission.RECEIVE_BOOT_COMPLETED"] },
+      android: {
+        manifestEntries: [
+          {
+            type: "service",
+            name: ".DeviceInfoMessagingService",
+            intentFilters: [{ action: "com.google.firebase.MESSAGING_EVENT" }],
+          },
+          {
+            type: "receiver",
+            name: ".DeviceInfoBootReceiver",
+            exported: true,
+            intentFilters: [{ action: "android.intent.action.BOOT_COMPLETED" }],
+          },
+        ],
+      },
+    });
+
+    const result = await sync(projectDir);
+
+    const manifest = readFileSync(manifestPath, "utf-8");
+    expect(manifest).toContain('<service\n            android:name=".DeviceInfoMessagingService"');
+    expect(manifest).toContain('<receiver\n            android:name=".DeviceInfoBootReceiver"');
+    expect(result.manifestEntriesAdded.map((e) => e.type)).toEqual(["service", "receiver"]);
+  });
+});
+
+describe("sync: Info.plist keys, Android meta-data and queries, and plugin resources", () => {
+  const iosApp = () => join(projectDir, ".wefter/native/ios/WefterBridge");
+  const configPath = () => join(projectDir, "wefter.config.json");
+  const androidApp = () => join(projectDir, ".wefter/native/android/app");
+
+  /** Gives `plugin` iOS source, the given plugin.json fields (format 3) and extra files. */
+  function makePlugin(
+    fields: Record<string, unknown>,
+    files: Record<string, string> = {},
+    plugin = "device-info",
+  ): void {
+    const pluginDir = join(projectDir, "plugins", plugin);
+    mkdirSync(join(pluginDir, "ios"), { recursive: true });
+    const className = plugin === "device-info" ? "DeviceInfoPlugin" : "PingTestPlugin";
+    writeFileSync(
+      join(pluginDir, "ios", `${className}.swift`),
+      `import Foundation\nfinal class ${className}: WefterPlugin {}\n`,
+    );
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(pluginDir, path)), { recursive: true });
+      writeFileSync(join(pluginDir, path), content);
+    }
+    const path = join(pluginDir, "plugin.json");
+    writeFileSync(
+      path,
+      JSON.stringify({ ...JSON.parse(readFileSync(path, "utf-8")), manifestVersion: 3, methods: [], ...fields }),
+    );
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- edits arbitrary config shapes
+  function editConfig(edit: (config: Record<string, any>) => void): void {
+    const config = JSON.parse(readFileSync(configPath(), "utf-8"));
+    edit(config);
+    writeFileSync(configPath(), JSON.stringify(config));
+  }
+
+  const PRIVACY = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array><string>CA92.1</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>
+`;
+
+  it("writes plugins' Info.plist keys, combined with the app's overrides, and removes them with the plugin", async () => {
+    makePlugin({ ios: { infoPlist: { UIBackgroundModes: ["remote-notification"], DeviceInfoFlag: true } } });
+    makePlugin({ ios: { infoPlist: { UIBackgroundModes: ["fetch"] } } }, {}, "ping-test");
+    editConfig((c) => (c.ios = { infoPlist: { DeviceInfoFlag: null, LSApplicationQueriesSchemes: ["wallet"] } }));
+
+    const result = await sync(projectDir);
+
+    expect(result.iosInfoPlistKeys).toEqual({
+      LSApplicationQueriesSchemes: ["wallet"],
+      UIBackgroundModes: ["remote-notification", "fetch"],
+    });
+    const plist = readFileSync(join(iosApp(), "Info.plist"), "utf-8");
+    expect(plist).toContain(
+      "<key>UIBackgroundModes</key>\n\t<array>\n\t\t<string>remote-notification</string>\n\t\t<string>fetch</string>\n\t</array>",
+    );
+    expect(plist).not.toContain("DeviceInfoFlag");
+
+    editConfig((c) => {
+      c.plugins = ["ping-test"];
+      delete c.ios;
+    });
+    makePlugin({ ios: { infoPlist: {} } }, {}, "ping-test");
+    await sync(projectDir);
+    expect(readFileSync(join(iosApp(), "Info.plist"), "utf-8")).toContain(
+      "<!-- WEFTER-INFOPLIST-START -->\n\t<!-- WEFTER-INFOPLIST-END -->",
+    );
+  });
+
+  it("fails before touching the native projects when plugins set different Info.plist values", async () => {
+    makePlugin({ ios: { infoPlist: { SharedFlag: true } } });
+    makePlugin({ ios: { infoPlist: { SharedFlag: false } } }, {}, "ping-test");
+
+    await expect(sync(projectDir)).rejects.toThrow(/iOS Info.plist keys conflict:[\s\S]*"SharedFlag"/);
+    expect(existsSync(join(projectDir, ".wefter/native"))).toBe(false);
+  });
+
+  it("writes application meta-data from pluginConfig and one <queries>, with the app overriding meta-data", async () => {
+    makePlugin({
+      android: {
+        metaData: [
+          { name: "com.example.sdk.API_KEY", value: "${sdkKey}" },
+          { name: "com.example.sdk.MODE", value: "plugin" },
+        ],
+        queries: {
+          packages: ["com.example.wallet"],
+          intents: [{ action: "android.intent.action.VIEW", data: { scheme: "https" } }],
+        },
+      },
+    });
+    editConfig((c) => {
+      c.pluginConfig = { ...c.pluginConfig, sdkKey: "secret" };
+      c.android = { metaData: { "com.example.sdk.MODE": { value: "app" } } };
+    });
+
+    const result = await sync(projectDir);
+
+    const manifest = readFileSync(manifestPath, "utf-8");
+    expect(manifest).toContain('<meta-data android:name="com.example.sdk.API_KEY" android:value="secret" />');
+    expect(manifest).toContain('<meta-data android:name="com.example.sdk.MODE" android:value="app" />');
+    expect(manifest).toContain('<package android:name="com.example.wallet" />');
+    expect(result.androidApplicationExtras.queries.packages).toEqual(["com.example.wallet"]);
+  });
+
+  it("copies resources into both projects, adds them to Gradle and merges the privacy manifest", async () => {
+    makePlugin(
+      {},
+      {
+        "resources/android/drawable/device_info_ic_stat.xml": "<vector />",
+        "resources/ios/device_info_chime.caf": "CAF",
+        "resources/ios/PrivacyInfo.xcprivacy": PRIVACY,
+      },
+    );
+
+    const result = await sync(projectDir);
+
+    expect(result.pluginResources).toEqual({ android: ["device-info"], ios: ["device-info"] });
+    expect(existsSync(join(androidApp(), "src/main/res-plugins/device-info/drawable/device_info_ic_stat.xml"))).toBe(
+      true,
+    );
+    expect(readFileSync(buildGradlePath, "utf-8")).toContain(
+      'sourceSets.getByName("main").res.srcDirs("src/main/res-plugins/device-info")',
+    );
+    expect(readFileSync(join(iosApp(), "Resources/Plugins/device-info/device_info_chime.caf"), "utf-8")).toBe("CAF");
+    expect(existsSync(join(iosApp(), "Resources/Plugins/device-info/PrivacyInfo.xcprivacy"))).toBe(false);
+    expect(result.privacyManifestSources).toEqual(["device-info"]);
+    expect(readFileSync(join(iosApp(), "PrivacyInfo.xcprivacy"), "utf-8")).toContain(
+      "<string>NSPrivacyAccessedAPICategoryUserDefaults</string>",
+    );
+
+    editConfig((c) => (c.plugins = ["ping-test"]));
+    await sync(projectDir);
+    expect(existsSync(join(androidApp(), "src/main/res-plugins"))).toBe(false);
+    expect(readFileSync(buildGradlePath, "utf-8")).not.toContain("res.srcDirs");
+    expect(existsSync(join(iosApp(), "Resources/Plugins"))).toBe(false);
+    expect(readFileSync(join(iosApp(), "PrivacyInfo.xcprivacy"), "utf-8")).not.toContain(
+      "NSPrivacyAccessedAPICategoryUserDefaults",
+    );
+  });
+
+  it("merges the app's own privacy manifest from ios.privacyManifest", async () => {
+    writeFileSync(join(projectDir, "PrivacyInfo.xcprivacy"), PRIVACY);
+    editConfig((c) => (c.ios = { privacyManifest: "PrivacyInfo.xcprivacy" }));
+
+    const result = await sync(projectDir);
+
+    expect(result.privacyManifestSources).toEqual(["the app"]);
+    expect(readFileSync(join(iosApp(), "PrivacyInfo.xcprivacy"), "utf-8")).toContain("CA92.1");
+  });
+
+  it("fails when two plugins ship a resource with the same name", async () => {
+    makePlugin({}, { "resources/android/raw/chime.wav": "" });
+    makePlugin({}, { "resources/android/raw/chime.wav": "" }, "ping-test");
+
+    await expect(sync(projectDir)).rejects.toThrow(
+      /Android resource "raw\/chime" is provided by "device-info" and "ping-test"/,
+    );
+  });
+});
+
+describe("sync: Gradle platforms, prebuilt libraries and Maven repositories", () => {
+  const configPath = () => join(projectDir, "wefter.config.json");
+  const androidRoot = () => join(projectDir, ".wefter/native/android");
+  const nativeDeps = () => join(projectDir, ".wefter/native/ios/NativeDependencies");
+
+  /** Gives `plugin` iOS source, the given nativeDependencies (format 4) and extra files. */
+  function makePlugin(
+    nativeDependencies: Record<string, unknown>,
+    files: Record<string, string> = {},
+    plugin = "device-info",
+  ): void {
+    const pluginDir = join(projectDir, "plugins", plugin);
+    mkdirSync(join(pluginDir, "ios"), { recursive: true });
+    const className = plugin === "device-info" ? "DeviceInfoPlugin" : "PingTestPlugin";
+    writeFileSync(
+      join(pluginDir, "ios", `${className}.swift`),
+      `import Foundation\nfinal class ${className}: WefterPlugin {}\n`,
+    );
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(pluginDir, path)), { recursive: true });
+      writeFileSync(join(pluginDir, path), content);
+    }
+    const path = join(pluginDir, "plugin.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(path, "utf-8")),
+        manifestVersion: 4,
+        methods: [],
+        nativeDependencies,
+      }),
+    );
+  }
+
+  function editConfig(edit: (config: Record<string, Record<string, unknown>>) => void): void {
+    const config = JSON.parse(readFileSync(configPath(), "utf-8"));
+    edit(config);
+    writeFileSync(configPath(), JSON.stringify(config));
+  }
+
+  const BOM = (version: string) => ({ platform: `com.google.firebase:firebase-bom:${version}` });
+
+  it("shares one BoM between plugins and writes versionless libraries", async () => {
+    makePlugin({ android: { gradle: [BOM("35.1.0"), "com.google.firebase:firebase-messaging"] } });
+    makePlugin({ android: { gradle: [BOM("35.1.0"), "com.google.firebase:firebase-analytics"] } }, {}, "ping-test");
+
+    const result = await sync(projectDir);
+
+    const gradle = readFileSync(buildGradlePath, "utf-8");
+    expect(gradle.match(/implementation\(platform\("com.google.firebase:firebase-bom:35.1.0"\)\)/g)).toHaveLength(1);
+    expect(gradle).toContain('implementation("com.google.firebase:firebase-messaging")');
+    expect(result.gradleDepsAdded).toContain("platform(com.google.firebase:firebase-bom:35.1.0)");
+  });
+
+  it("fails before touching the native projects on two BoM versions, and the app's pin settles it", async () => {
+    makePlugin({ android: { gradle: [BOM("35.1.0")] } });
+    makePlugin({ android: { gradle: [BOM("34.0.0")] } }, {}, "ping-test");
+
+    await expect(sync(projectDir)).rejects.toThrow(
+      /Gradle platform "com.google.firebase:firebase-bom" is used at different versions/,
+    );
+    expect(existsSync(join(projectDir, ".wefter/native"))).toBe(false);
+
+    editConfig((c) => (c.android = { platformVersions: { "com.google.firebase:firebase-bom": "35.1.0" } }));
+    await sync(projectDir);
+    expect(readFileSync(buildGradlePath, "utf-8")).toContain(
+      'implementation(platform("com.google.firebase:firebase-bom:35.1.0"))',
+    );
+  });
+
+  it("copies a local .aar and .xcframework in, links them, and removes them with the plugin", async () => {
+    makePlugin(
+      { android: { aars: ["libs/device-info-sdk.aar"] }, ios: { xcframeworks: ["libs/DeviceInfoSDK.xcframework"] } },
+      { "libs/device-info-sdk.aar": "AAR", "libs/DeviceInfoSDK.xcframework/Info.plist": "<plist/>" },
+    );
+
+    const result = await sync(projectDir);
+
+    expect(result.binaries).toEqual({
+      android: ["libs/plugins/device-info/device-info-sdk.aar"],
+      ios: ["DeviceInfoSDK"],
+    });
+    expect(readFileSync(join(androidRoot(), "app/libs/plugins/device-info/device-info-sdk.aar"), "utf-8")).toBe("AAR");
+    expect(readFileSync(buildGradlePath, "utf-8")).toContain(
+      'implementation(files("libs/plugins/device-info/device-info-sdk.aar"))',
+    );
+    expect(existsSync(join(nativeDeps(), "Binaries/device-info/DeviceInfoSDK.xcframework/Info.plist"))).toBe(true);
+    expect(readFileSync(join(nativeDeps(), "Package.swift"), "utf-8")).toContain(
+      '.binaryTarget(name: "DeviceInfoSDK", path: "Binaries/device-info/DeviceInfoSDK.xcframework")',
+    );
+
+    editConfig((c) => (c.plugins = ["ping-test"] as never));
+    await sync(projectDir);
+    expect(existsSync(join(androidRoot(), "app/libs/plugins"))).toBe(false);
+    expect(existsSync(join(nativeDeps(), "Binaries"))).toBe(false);
+    expect(readFileSync(join(nativeDeps(), "Package.swift"), "utf-8")).not.toContain("binaryTarget");
+  });
+
+  it("fails when a binary's checksum doesn't match", async () => {
+    makePlugin({ android: { aars: [{ path: "libs/sdk.aar", sha256: "0".repeat(64) }] } }, { "libs/sdk.aar": "AAR" });
+
+    await expect(sync(projectDir)).rejects.toThrow(/has SHA-256 [0-9a-f]{64}, but plugin.json expects 0{64}/);
+  });
+
+  it("writes extra Maven repositories with credentials from the app's environment variable names", async () => {
+    makePlugin({ android: { repositories: [{ url: "https://maven.vendor.example/releases" }] } });
+    editConfig(
+      (c) =>
+        (c.android = {
+          repositoryCredentials: {
+            "https://maven.vendor.example/releases": { usernameEnv: "VENDOR_USER", passwordEnv: "VENDOR_TOKEN" },
+          },
+        }),
+    );
+
+    const result = await sync(projectDir);
+
+    const settings = readFileSync(join(androidRoot(), "settings.gradle.kts"), "utf-8");
+    expect(settings).toContain('url = uri("https://maven.vendor.example/releases")');
+    expect(settings).toContain('password = System.getenv("VENDOR_TOKEN")');
+    expect(result.mavenRepositories).toEqual([
+      { url: "https://maven.vendor.example/releases", pluginNames: ["device-info"] },
+    ]);
+  });
+});
+
+describe("sync: app lifecycle hooks and background tasks", () => {
+  const iosAppDir = () => join(projectDir, ".wefter/native/ios/WefterBridge");
+
+  /** Gives device-info Android and iOS source with app lifecycle hooks, and the given plugin.json fields. */
+  function makeHookPlugin(fields: Record<string, unknown> = {}, plugin = "device-info"): void {
+    const pluginDir = join(projectDir, "plugins", plugin);
+    const className = plugin === "device-info" ? "DeviceInfoPlugin" : "PingTestPlugin";
+    mkdirSync(join(pluginDir, "android"), { recursive: true });
+    mkdirSync(join(pluginDir, "ios"), { recursive: true });
+    writeFileSync(
+      join(pluginDir, "android", `${className}.kt`),
+      `package dev.wefter.bridge\n\nimport android.app.Application\n\nclass ${className} {\n` +
+        `    companion object {\n        fun onApplicationCreate(app: Application) {}\n    }\n}\n`,
+    );
+    writeFileSync(
+      join(pluginDir, "ios", `${className}.swift`),
+      `import UIKit\nimport BackgroundTasks\n\nfinal class ${className}: WefterPlugin {\n` +
+        `    override class func appDidFinishLaunching(options: [UIApplication.LaunchOptionsKey: Any]?) throws {}\n` +
+        `    override class func performBackgroundTask(_ task: BGTask) throws {}\n}\n`,
+    );
+    const path = join(pluginDir, "plugin.json");
+    writeFileSync(
+      path,
+      JSON.stringify({ ...JSON.parse(readFileSync(path, "utf-8")), manifestVersion: 5, methods: [], ...fields }),
+    );
+  }
+
+  it("calls the hooks from WefterApplication and PluginHost, and registers background tasks", async () => {
+    makeHookPlugin({ ios: { backgroundTasks: ["com.example.refresh"], infoPlist: { UIBackgroundModes: ["fetch"] } } });
+
+    const result = await sync(projectDir);
+
+    expect(readFileSync(manifestPath, "utf-8")).toContain('android:name=".WefterApplication"');
+    expect(existsSync(join(dirname(generatedFile), "WefterApplication.kt"))).toBe(true);
+    expect(readFileSync(generatedFile, "utf-8")).toContain(
+      'runPluginHook("device-info", "onApplicationCreate") { DeviceInfoPlugin.onApplicationCreate(app) }',
+    );
+    const registry = readFileSync(join(iosAppDir(), "GeneratedRegistry.swift"), "utf-8");
+    expect(registry).toContain('("device-info", DeviceInfoPlugin.self),');
+    expect(registry).toContain('("com.example.refresh", "device-info", DeviceInfoPlugin.self),');
+    const plist = readFileSync(join(iosAppDir(), "Info.plist"), "utf-8");
+    expect(plist).toMatch(
+      /<key>BGTaskSchedulerPermittedIdentifiers<\/key>\s*<array>\s*<string>com.example.refresh<\/string>/,
+    );
+    expect(result.appHooks).toEqual({
+      launch: { android: ["device-info"], ios: ["device-info"] },
+      any: { android: ["device-info"], ios: ["device-info"] },
+      backgroundTasks: [{ identifier: "com.example.refresh", plugin: "device-info" }],
+    });
+    expect(result.warnings.filter((w) => w.includes("Background task"))).toEqual([]);
+
+    rmSync(join(projectDir, "plugins/device-info/ios"), { recursive: true });
+    writeFileSync(join(projectDir, "plugins/device-info/plugin.json"), JSON.stringify({ name: "device-info" }));
+    writeFileSync(join(projectDir, "plugins/device-info/android/DeviceInfoPlugin.kt"), "class DeviceInfoPlugin\n");
+    await sync(projectDir);
+    expect(readFileSync(generatedFile, "utf-8")).not.toContain("DeviceInfoPlugin.onApplicationCreate");
+    expect(readFileSync(join(iosAppDir(), "Info.plist"), "utf-8")).not.toContain("com.example.refresh");
+  });
+
+  it("fails when two plugins register the same background task", async () => {
+    makeHookPlugin({ ios: { backgroundTasks: ["com.example.refresh"] } });
+    makeHookPlugin({ ios: { backgroundTasks: ["com.example.refresh"] } }, "ping-test");
+
+    await expect(sync(projectDir)).rejects.toThrow(
+      /Background task "com.example.refresh" is declared by both "device-info" and "ping-test"/,
+    );
+    expect(existsSync(join(projectDir, ".wefter/native"))).toBe(false);
+  });
+
+  it("leaves out a task the app removes from BGTaskSchedulerPermittedIdentifiers, with a warning", async () => {
+    makeHookPlugin({ ios: { backgroundTasks: ["com.example.refresh"] } });
+    const configPath = join(projectDir, "wefter.config.json");
+    const config = JSON.parse(readFileSync(configPath, "utf-8"));
+    writeFileSync(
+      configPath,
+      JSON.stringify({ ...config, ios: { infoPlist: { BGTaskSchedulerPermittedIdentifiers: null } } }),
+    );
+
+    const result = await sync(projectDir);
+
+    expect(readFileSync(join(iosAppDir(), "GeneratedRegistry.swift"), "utf-8")).not.toContain("com.example.refresh");
+    expect(result.warnings).toContain(
+      `Background task "com.example.refresh" of plugin "device-info" is not registered: wefter.config.json's ` +
+        `"ios.infoPlist" leaves it out of BGTaskSchedulerPermittedIdentifiers.`,
+    );
+  });
+
+  it("warns an ejected project made from an older template that the hooks won't run", async () => {
+    makeHookPlugin();
+    await eject(projectDir);
+    const ejectedManifest = join(projectDir, "android/app/src/main/AndroidManifest.xml");
+    writeFileSync(
+      ejectedManifest,
+      readFileSync(ejectedManifest, "utf-8").replace('android:name=".WefterApplication"', ""),
+    );
+    writeFileSync(join(projectDir, "ios/WefterBridge/PluginHost.swift"), "final class PluginHost {}\n");
+
+    const result = await sync(projectDir);
+
+    expect(result.warnings.some((w) => w.includes("has no WefterApplication"))).toBe(true);
+    expect(result.warnings.some((w) => w.includes("PluginHost.swift, WefterPlugin.swift and AppDelegate.swift"))).toBe(
+      true,
+    );
+  });
+});
+
+describe("sync: capability lock", () => {
+  const lockPath = () => join(projectDir, "wefter.capabilities.lock.json");
+  const pingManifest = () => join(projectDir, "plugins/ping-test/plugin.json");
+
+  function addPermission(permission: string): void {
+    const manifest = JSON.parse(readFileSync(pingManifest(), "utf-8"));
+    manifest.permissions = { android: [...(manifest.permissions?.android ?? []), permission] };
+    writeFileSync(pingManifest(), JSON.stringify(manifest));
+  }
+
+  it("records every plugin's capabilities on the first sync", async () => {
+    const result = await sync(projectDir);
+
+    expect(result.capabilityLockCreated).toBe(true);
+    expect(JSON.parse(readFileSync(lockPath(), "utf-8"))).toEqual({
+      plugins: { "device-info": ["Android permission: android.permission.INTERNET"], "ping-test": [] },
+    });
+  });
+
+  it("stops before touching the projects when an update asks for more, until it is accepted", async () => {
+    await sync(projectDir);
+    addPermission("android.permission.VIBRATE");
+    const before = readFileSync(manifestPath, "utf-8");
+
+    await expect(sync(projectDir)).rejects.toThrow(
+      /ping-test:\n\s+\+ Android permission: android.permission.VIBRATE[\s\S]*--accept-capabilities/,
+    );
+    expect(readFileSync(manifestPath, "utf-8")).toBe(before);
+
+    const declined = sync(projectDir, { confirmCapabilities: async () => false });
+    await expect(declined).rejects.toThrow(/doesn't list/);
+
+    const asked: unknown[] = [];
+    const result = await sync(projectDir, { confirmCapabilities: async (added) => (asked.push(added), true) });
+    expect(asked).toEqual([{ "ping-test": ["Android permission: android.permission.VIBRATE"] }]);
+    expect(result.newCapabilities).toEqual({ "ping-test": ["Android permission: android.permission.VIBRATE"] });
+    expect(readFileSync(manifestPath, "utf-8")).toContain("android.permission.VIBRATE");
+    expect(JSON.parse(readFileSync(lockPath(), "utf-8")).plugins["ping-test"]).toEqual([
+      "Android permission: android.permission.VIBRATE",
+    ]);
+
+    addPermission("android.permission.WAKE_LOCK");
+    await expect(sync(projectDir, { acceptCapabilities: true })).resolves.toBeDefined();
+  });
+
+  it("drops capabilities a plugin no longer asks for without asking", async () => {
+    addPermission("android.permission.VIBRATE");
+    await sync(projectDir);
+    writeFileSync(pingManifest(), JSON.stringify({ name: "ping-test" }));
+
+    const result = await sync(projectDir);
+
+    expect(result.newCapabilities).toEqual({});
+    expect(JSON.parse(readFileSync(lockPath(), "utf-8")).plugins["ping-test"]).toEqual([]);
   });
 });

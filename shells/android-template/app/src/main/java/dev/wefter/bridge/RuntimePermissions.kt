@@ -134,6 +134,8 @@ internal class RuntimePermissions(private val activity: AppCompatActivity) {
                     isGranted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
 
     private fun startNext() {
+        // Android shits the bed if two permission dialogs overlap, so it's one at a time, in a fucking queue,
+        // like the post office.
         val next = queue.removeFirstOrNull() ?: return
         val toAsk = next.permissions.filter { state(it) == PermissionState.PROMPT || state(it) == PermissionState.LIMITED }
         if (toAsk.isEmpty()) {

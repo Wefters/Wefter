@@ -1,5 +1,6 @@
 import Foundation
 #if canImport(UIKit)
+import BackgroundTasks
 import UIKit
 import UserNotifications
 #endif
@@ -10,6 +11,14 @@ import UserNotifications
 /// A plugin lives as long as the app's screen: it is created once, even when the web view is rebuilt after
 /// its content process crashed. Override the `app…`, `handle…` and notification methods to follow the app's
 /// lifecycle; ``PluginHost`` calls them.
+///
+/// Some code has to run when there is no screen yet, or none at all: an SDK that starts at launch, a silent
+/// push or a background task that wakes the app. Override the `class func` hooks for that
+/// (``appDidFinishLaunching(options:)``, ``didReceiveRemoteNotification(_:completion:)``,
+/// ``performBackgroundTask(_:)``, ``handleEventsForBackgroundURLSession(_:completion:)``). They run on the
+/// main thread, in `wefter.config.json` plugin order, and an error one throws is logged with the plugin's name
+/// without stopping the other plugins. To reach the page from them, use ``holdEvent(_:_:)``, or the plugin's
+/// instance through `WefterBridge.plugin(withId:)` when the screen exists.
 open class WefterPlugin {
     public let dispatcher: BridgeDispatcher
 
@@ -91,5 +100,47 @@ open class WefterPlugin {
     /// The user acted on a notification (a tap, or an action button), possibly launching the app. Return
     /// `true` when the plugin handled it.
     open func handleNotificationResponse(_ response: UNNotificationResponse) -> Bool { false }
+
+    // MARK: App hooks (no plugin instance)
+
+    /// Runs once when the app launches, before any screen or plugin instance exists. Start SDKs here.
+    ///
+    /// Hooks run in `wefter.config.json` plugin order, but don't rely on that: another plugin's launch hook
+    /// may not have run, or may have failed. Keep it short, since the first screen waits for it.
+    open class func appDidFinishLaunching(options: [UIApplication.LaunchOptionsKey: Any]?) throws {}
+
+    /// A remote notification arrived: a silent push (`content-available: 1`) that woke the app in the
+    /// background, or any push while the app runs. Needs `remote-notification` in `UIBackgroundModes`
+    /// (`ios.infoPlist` in `plugin.json`).
+    ///
+    /// Return `true` when the push is the plugin's, then call `completion` once its work is done, within about
+    /// 30 seconds; return `false` to leave it to other plugins without calling `completion`.
+    open class func didReceiveRemoteNotification(
+        _ userInfo: [AnyHashable: Any],
+        completion: @escaping (UIBackgroundFetchResult) -> Void
+    ) throws -> Bool { false }
+
+    /// iOS started one of the background tasks the plugin declares in `ios.backgroundTasks` (`task.identifier`
+    /// says which). Do the work, set `task.expirationHandler` to stop when time runs out, and call
+    /// `task.setTaskCompleted(success:)`. Schedule the next run with `BGTaskScheduler.shared.submit(_:)`.
+    ///
+    /// The default ends the task as failed.
+    open class func performBackgroundTask(_ task: BGTask) throws {
+        task.setTaskCompleted(success: false)
+    }
+
+    /// Events for a background `URLSession` are waiting, and iOS launched or woke the app to deliver them.
+    /// Return `true` when `identifier` is one of the plugin's sessions, then recreate that session and call
+    /// `completion` from its delegate's `urlSessionDidFinishEvents(forBackgroundURLSession:)`.
+    open class func handleEventsForBackgroundURLSession(
+        _ identifier: String,
+        completion: @escaping () -> Void
+    ) throws -> Bool { false }
+
+    /// Holds an event for the page until it listens for `hookName`, like `emit(_:_:hold: true)`. For the app
+    /// hooks above, which have no instance to emit from.
+    public class func holdEvent(_ hookName: String, _ data: [String: Any]) {
+        EventInbox.shared.hold(hookName, data)
+    }
     #endif
 }

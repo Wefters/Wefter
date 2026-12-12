@@ -79,6 +79,7 @@ final class BackNavigation: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func onBack(edge: String) {
+        // Same bullshit as Android: ask the page, start a timer, and go back ourselves if it ghosts us.
         guard listening else {
             defaultBack()
             return

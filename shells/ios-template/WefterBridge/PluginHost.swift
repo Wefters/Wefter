@@ -1,3 +1,4 @@
+import BackgroundTasks
 import UIKit
 import UserNotifications
 
@@ -6,6 +7,11 @@ import UserNotifications
 /// `AppDelegate` starts it when the app launches, so it is the notification centre's delegate before launch
 /// finishes, as iOS requires to deliver a notification tap that launched the app. The plugins are created
 /// later, with the app's screen; callbacks that arrive before that wait here until ``setPlugins(_:)``.
+///
+/// Callbacks that can come with no screen at all (launch, silent pushes, background tasks, background URL
+/// sessions) go to the plugins' `class func` hooks instead, through `GeneratedRegistry.pluginTypes`, in
+/// `wefter.config.json` plugin order. A hook that throws is logged with the plugin's name and the other
+/// plugins' hooks still run.
 final class PluginHost: NSObject, UNUserNotificationCenterDelegate {
     static let shared = PluginHost()
 
@@ -17,15 +23,104 @@ final class PluginHost: NSObject, UNUserNotificationCenterDelegate {
 
     private override init() {}
 
-    /// Becomes the notification centre's delegate and starts following the app's lifecycle. Call from
-    /// `application(_:didFinishLaunchingWithOptions:)`.
-    func start() {
+    /// Becomes the notification centre's delegate, starts following the app's lifecycle, runs the plugins'
+    /// launch hooks and registers their background tasks. Call from
+    /// `application(_:didFinishLaunchingWithOptions:)`: iOS only accepts background tasks registered before
+    /// launch finishes.
+    func start(launchOptions: [UIApplication.LaunchOptionsKey: Any]?) {
         UNUserNotificationCenter.current().delegate = self
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(didBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        for (name, type) in GeneratedRegistry.pluginTypes {
+            Self.runHook(name, "appDidFinishLaunching") { try type.appDidFinishLaunching(options: launchOptions) }
+        }
+        registerBackgroundTasks()
+    }
+
+    /// Runs one plugin's hook. An error it throws is logged with the plugin's name, and `nil` is returned.
+    @discardableResult
+    static func runHook<T>(_ plugin: String, _ hook: String, _ body: () throws -> T) -> T? {
+        do {
+            return try body()
+        } catch {
+            NSLog("[Wefter] Plugin \"%@\" failed in %@: %@", plugin, hook, String(describing: error))
+            return nil
+        }
+    }
+
+    /// Registers the `ios.backgroundTasks` of every plugin with `BGTaskScheduler`; each runs the plugin's
+    /// `performBackgroundTask` on the main queue. `wefter sync` lists them in
+    /// `BGTaskSchedulerPermittedIdentifiers`, which iOS requires.
+    private func registerBackgroundTasks() {
+        // Must happen before launch finishes or BGTaskScheduler throws a tantrum and kills the app. No pressure.
+        for (identifier, name, type) in GeneratedRegistry.backgroundTasks {
+            let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+                if Self.runHook(name, "performBackgroundTask", { try type.performBackgroundTask(task) }) == nil {
+                    task.setTaskCompleted(success: false)
+                }
+            }
+            if !registered {
+                NSLog("[Wefter] Plugin \"%@\": background task %@ could not be registered", name, identifier)
+            }
+        }
+    }
+
+    /// Offers a remote notification to every plugin and calls `completion` once each plugin that took it is
+    /// done: with `.newData` if any got new data, otherwise `.failed` if any failed, otherwise `.noData`.
+    func didReceiveRemoteNotification(
+        _ userInfo: [AnyHashable: Any],
+        completion: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        // Herding cats: every plugin gets the push, some call back twice, some call back late, some never.
+        // `settled` makes sure each one counts once, so the DispatchGroup doesn't go fucking negative and crash.
+        let group = DispatchGroup()
+        var results: [UIBackgroundFetchResult] = []
+        for (name, type) in GeneratedRegistry.pluginTypes {
+            group.enter()
+            var settled = false
+            /// Counts the plugin once, on the main queue, however often or late it calls back.
+            let settle: (UIBackgroundFetchResult?) -> Void = { result in
+                let finish = {
+                    guard !settled else { return }
+                    settled = true
+                    if let result { results.append(result) }
+                    group.leave()
+                }
+                if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+            }
+            let took = Self.runHook(name, "didReceiveRemoteNotification") {
+                try type.didReceiveRemoteNotification(userInfo, completion: { settle($0) })
+            }
+            switch took {
+            case .none: settle(.failed)
+            case .some(false): settle(nil)
+            case .some(true): break
+            }
+        }
+        group.notify(queue: .main) {
+            if results.contains(.newData) {
+                completion(.newData)
+            } else if results.contains(.failed) {
+                completion(.failed)
+            } else {
+                completion(.noData)
+            }
+        }
+    }
+
+    /// Hands waiting background `URLSession` events to the plugin that owns the session, or completes at once
+    /// when none does.
+    func handleEventsForBackgroundURLSession(_ identifier: String, completion: @escaping () -> Void) {
+        for (name, type) in GeneratedRegistry.pluginTypes {
+            let took = Self.runHook(name, "handleEventsForBackgroundURLSession") {
+                try type.handleEventsForBackgroundURLSession(identifier, completion: completion)
+            }
+            if took == true { return }
+        }
+        completion()
     }
 
     /// Sets the plugins and hands them what arrived before they existed.

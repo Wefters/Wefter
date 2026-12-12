@@ -209,3 +209,82 @@ describe("WefterConfigSchema — version, build and environments", () => {
     expect(result.success && result.data.signing?.android?.storePassword).toBe("${WEFTER_KEYSTORE_PASSWORD}");
   });
 });
+
+describe("WefterConfigSchema — ios.entitlements", () => {
+  const base = { environments: { production: { appId: "com.example.app", appName: "Example" } } };
+
+  it("accepts entitlement overrides at the top level and per environment, with null to remove one", () => {
+    const config = WefterConfigSchema.parse({
+      ...base,
+      ios: { entitlements: { "aps-environment": "production", "com.example.flag": null } },
+      environments: {
+        production: { ...base.environments.production, ios: { entitlements: { "com.example.groups": ["a", "b"] } } },
+      },
+    });
+    expect(config.ios?.entitlements).toEqual({ "aps-environment": "production", "com.example.flag": null });
+    expect(config.environments.production.ios?.entitlements).toEqual({ "com.example.groups": ["a", "b"] });
+  });
+
+  it("rejects an entitlement key with spaces, and unknown keys in ios", () => {
+    expect(WefterConfigSchema.safeParse({ ...base, ios: { entitlements: { "aps environment": "x" } } }).success).toBe(
+      false,
+    );
+    expect(WefterConfigSchema.safeParse({ ...base, ios: { entitlments: {} } }).success).toBe(false);
+  });
+});
+
+describe("WefterConfigSchema — ios.infoPlist, ios.privacyManifest and android.metaData", () => {
+  const base = { environments: { production: { appId: "com.example.app", appName: "Example" } } };
+
+  it("accepts Info.plist overrides, a privacy manifest path and meta-data overrides", () => {
+    const config = WefterConfigSchema.parse({
+      ...base,
+      ios: {
+        infoPlist: { UIBackgroundModes: ["fetch"], SomeFlag: null },
+        privacyManifest: "ios/PrivacyInfo.xcprivacy",
+      },
+      android: {
+        metaData: { "com.example.KEY": { value: "x" }, "com.example.ICON": { resource: "@drawable/i" }, gone: null },
+      },
+    });
+    expect(config.ios?.infoPlist).toEqual({ UIBackgroundModes: ["fetch"], SomeFlag: null });
+    expect(config.ios?.privacyManifest).toBe("ios/PrivacyInfo.xcprivacy");
+    expect(config.android?.metaData.gone).toBeNull();
+  });
+
+  it("rejects reserved Info.plist keys, Info.plist keys per environment, and meta-data with both value and resource", () => {
+    expect(WefterConfigSchema.safeParse({ ...base, ios: { infoPlist: { CFBundleName: "x" } } }).success).toBe(false);
+    expect(
+      WefterConfigSchema.safeParse({
+        environments: { production: { ...base.environments.production, ios: { infoPlist: { A: 1 } } } },
+      }).success,
+    ).toBe(false);
+    expect(
+      WefterConfigSchema.safeParse({ ...base, android: { metaData: { k: { value: "a", resource: "@x/y" } } } }).success,
+    ).toBe(false);
+  });
+});
+
+describe("WefterConfigSchema — android.platformVersions and android.repositoryCredentials", () => {
+  const base = { environments: { production: { appId: "com.example.app", appName: "Example" } } };
+
+  it("accepts platform pins and repository credentials by environment variable name", () => {
+    const config = WefterConfigSchema.parse({
+      ...base,
+      android: {
+        platformVersions: { "com.google.firebase:firebase-bom": "35.1.0" },
+        repositoryCredentials: {
+          "https://maven.example.com": { usernameEnv: "MAVEN_USER", passwordEnv: "MAVEN_TOKEN" },
+        },
+      },
+    });
+    expect(config.android?.platformVersions).toEqual({ "com.google.firebase:firebase-bom": "35.1.0" });
+  });
+
+  it("rejects a pin that isn't group:artifact, an http repository and a credential that isn't a variable name", () => {
+    const parse = (android: unknown) => WefterConfigSchema.safeParse({ ...base, android }).success;
+    expect(parse({ platformVersions: { "firebase-bom": "1" } })).toBe(false);
+    expect(parse({ repositoryCredentials: { "http://x": { usernameEnv: "A", passwordEnv: "B" } } })).toBe(false);
+    expect(parse({ repositoryCredentials: { "https://x": { usernameEnv: "my user", passwordEnv: "B" } } })).toBe(false);
+  });
+});

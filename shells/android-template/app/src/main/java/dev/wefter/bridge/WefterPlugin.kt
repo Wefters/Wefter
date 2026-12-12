@@ -18,6 +18,21 @@ import org.json.JSONObject
  *
  * A plugin lives as long as the app's screen (`MainActivity`): it is created once, even when the web view
  * is rebuilt after its renderer crashed. Override the `on…` methods to follow the screen's lifecycle.
+ *
+ * For code that must run before any screen exists (an SDK that starts with the app), declare app lifecycle
+ * hooks in the plugin class's companion object; `wefter sync` finds them in the source and
+ * [WefterApplication] calls them, in `wefter.config.json` plugin order:
+ *
+ * ```kotlin
+ * companion object {
+ *     fun onApplicationCreate(app: Application) {}
+ *     fun onTrimMemory(app: Application, level: Int) {}
+ *     fun onConfigurationChanged(app: Application, newConfig: Configuration) {}
+ * }
+ * ```
+ *
+ * Don't rely on another plugin's hook having run. Silent pushes and background work use the plugin's own
+ * `FirebaseMessagingService` and WorkManager workers instead.
  */
 abstract class WefterPlugin(
         protected val context: Context,

@@ -29,7 +29,15 @@
         </intent>
     </queries>
 
+    <!-- Other apps plugins need to see ("android.queries" in plugin.json), written by `wefter sync`.
+         Everything between the markers is replaced on every sync. -->
+    <!-- WEFTER-QUERIES-START -->
+    <!-- WEFTER-QUERIES-END -->
+
+    <!-- WefterApplication runs the plugins' app lifecycle hooks (onApplicationCreate, onTrimMemory,
+         onConfigurationChanged) before any screen exists. -->
     <application
+        android:name=".WefterApplication"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -65,6 +73,11 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/wefter_file_paths" />
         </provider>
+
+        <!-- Application-level meta-data from plugins ("android.metaData" in plugin.json) and the app
+             ("android.metaData" in wefter.config.json), written by `wefter sync`. -->
+        <!-- WEFTER-METADATA-START -->
+        <!-- WEFTER-METADATA-END -->
 
         <!-- WEFTER-COMPONENTS-START -->
 

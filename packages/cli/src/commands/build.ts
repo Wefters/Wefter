@@ -99,6 +99,8 @@ export interface BuildOptions {
   clean?: boolean;
   simulator?: string;
   exportMethod?: string;
+  /** Accept capabilities plugins ask for that `wefter.capabilities.lock.json` doesn't list yet. */
+  acceptCapabilities?: boolean;
   onWarning?: (message: string) => void;
 }
 
@@ -308,7 +310,9 @@ export async function buildApp(
   try {
     await runHook(projectDir, "build", "before", { platform: hookPlatform, environment: env, env: baseVariables });
 
-    const synced = await step("Syncing the native projects", () => sync(projectDir, { requireWebAssets: true }));
+    const synced = await step("Syncing the native projects", () =>
+      sync(projectDir, { requireWebAssets: true, acceptCapabilities: options.acceptCapabilities }),
+    );
     const pluginsDir = pluginsDirPath(projectDir, config);
     const context: BuildContext = {
       projectDir,

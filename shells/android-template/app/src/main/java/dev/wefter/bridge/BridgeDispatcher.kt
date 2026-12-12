@@ -222,6 +222,7 @@ private fun mainThreadRunner(): (() -> Unit) -> Unit {
 }
 
 private fun bridgeThreadRunner(): (() -> Unit) -> Unit {
+    // One thread, one queue, zero race conditions. Add a second thread here and you're debugging alone, mate.
     val executor = Executors.newSingleThreadExecutor { Thread(it, "WefterBridge") }
     return { block -> executor.execute(block) }
 }

@@ -8,4 +8,10 @@ enum GeneratedRegistry {
 
         return []
     }
+
+    /// The plugin classes in `wefter.config.json` order, for the hooks that run without a plugin instance.
+    static let pluginTypes: [(name: String, type: WefterPlugin.Type)] = []
+
+    /// The `BGTaskScheduler` identifiers plugins declare in `ios.backgroundTasks`, with the class handling each.
+    static let backgroundTasks: [(identifier: String, plugin: String, type: WefterPlugin.Type)] = []
 }

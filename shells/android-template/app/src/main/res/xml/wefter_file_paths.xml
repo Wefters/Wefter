@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Files the app shares with other apps: photos and videos the camera app takes for <input type="file">. -->
+<!-- Files the app shares with other apps: photos and videos the camera app takes for <input type="file">,
+     and files plugins share through WefterFiles.uriFor. -->
 <paths>
     <cache-path name="capture" path="wefter-capture/" />
+    <cache-path name="shared" path="wefter-shared/" />
 </paths>

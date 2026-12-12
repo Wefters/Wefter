@@ -1,15 +1,15 @@
 import UIKit
 
 /// App entry point. The window and web view are set up per scene in `SceneDelegate`. Starts ``PluginHost``
-/// at launch, passes it the remote notification callbacks, and answers the supported orientations from
-/// ``OrientationLock``.
+/// at launch (which runs the plugins' launch hooks), passes it the remote notification and background
+/// callbacks, and answers the supported orientations from ``OrientationLock``.
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        PluginHost.shared.start()
+        PluginHost.shared.start(launchOptions: launchOptions)
         return true
     }
 
@@ -27,6 +27,23 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         PluginHost.shared.didFailToRegisterForRemoteNotifications(error: error)
+    }
+
+    /// A silent push woke the app, or a push arrived while it runs.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        PluginHost.shared.didReceiveRemoteNotification(userInfo, completion: completionHandler)
+    }
+
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        PluginHost.shared.handleEventsForBackgroundURLSession(identifier, completion: completionHandler)
     }
 
     /// The orientations the app allows now: a lock a plugin set, or the app's own from `Info.plist`.

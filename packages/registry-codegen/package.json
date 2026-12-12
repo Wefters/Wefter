@@ -17,10 +17,12 @@
     "generate": "pnpm build && node dist/generate.js"
   },
   "dependencies": {
+    "semver": "^7.8.5",
     "zod": "^4.5.4"
   },
   "devDependencies": {
     "@types/node": "^26.5.0",
+    "@types/semver": "^7.8.0",
     "typescript": "~6.0.3",
     "vitest": "^5.0.0"
   }

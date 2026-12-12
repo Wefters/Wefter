@@ -15,7 +15,7 @@ const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const registryCodegenDistDir = join(rootDir, "../registry-codegen/dist");
 const vendoredTypesDir = join(rootDir, "dist/internal/registry-codegen");
 
-const external = ["chalk", "commander", "dotenv", "sharp", "zod"];
+const external = ["chalk", "commander", "dotenv", "semver", "sharp", "zod"];
 
 for (const entry of ["cli", "index"]) {
   await build({

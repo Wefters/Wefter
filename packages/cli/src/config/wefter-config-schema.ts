@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  EntitlementKeySchema,
+  EntitlementValueSchema,
+  InfoPlistKeySchema,
+  PlistValueSchema,
+} from "@wefterjs/registry-codegen";
 
 /**
  * Schemes a deep link may not use: web and system schemes, the iOS shell's own asset scheme (`app`), and
@@ -179,12 +185,77 @@ const NativeFilesSchema = z
   })
   .strict();
 
+/**
+ * The app's iOS settings. `entitlements` wins over every plugin's `ios.entitlements` for the same key: a
+ * value replaces theirs, and `null` removes the key. An environment's own `ios.entitlements` wins over the
+ * top-level one.
+ */
+const IosAppSchema = z
+  .object({
+    entitlements: z.record(EntitlementKeySchema, EntitlementValueSchema.nullable()).default({}),
+  })
+  .strict();
+
+/**
+ * The app's iOS settings that apply to every environment: `entitlements` as above, plus
+ *
+ * - `infoPlist`: `Info.plist` keys. A value replaces a plugin's `ios.infoPlist` value for the key (and
+ *   settles a conflict between plugins); `null` removes the key. Keys Wefter writes itself are refused.
+ * - `privacyManifest`: a `PrivacyInfo.xcprivacy` of the app's own (for example for the web app's analytics),
+ *   relative to the project, merged with the shell's and plugins'.
+ */
+const IosTopLevelSchema = IosAppSchema.extend({
+  infoPlist: z.record(InfoPlistKeySchema, PlistValueSchema.nullable()).default({}),
+  privacyManifest: z.string().min(1).optional(),
+}).strict();
+
+/**
+ * The app's value for an application-level Android `<meta-data>`: `{ "value": … }` or `{ "resource": … }`
+ * replaces a plugin's (and settles a conflict between plugins), `null` leaves the element out.
+ */
+const AppMetaDataSchema = z.union([
+  z.object({ value: z.string() }).strict(),
+  z.object({ resource: z.string().min(1) }).strict(),
+  z.null(),
+]);
+
+/** Environment variables holding a Maven repository's username and password. */
+const RepositoryCredentialsSchema = z
+  .object({
+    usernameEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name"),
+    passwordEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name"),
+  })
+  .strict();
+
+/**
+ * The app's Android settings that override plugins':
+ *
+ * - `metaData`: application-level `<meta-data>`, by name.
+ * - `platformVersions`: the version of a Gradle platform (BoM), by `group:artifact`. It wins over every
+ *   plugin's, and settles two plugins asking for different versions.
+ * - `repositoryCredentials`: for a plugin's Maven repository that needs a login, by URL, the environment
+ *   variables holding the username and password. Nothing secret goes into the project.
+ */
+const AndroidAppSchema = z
+  .object({
+    metaData: z.record(z.string().min(1), AppMetaDataSchema).default({}),
+    platformVersions: z
+      .record(z.string().regex(/^[\w.-]+:[\w.-]+$/, "must be group:artifact"), z.string().min(1))
+      .default({}),
+    repositoryCredentials: z
+      .record(z.string().regex(/^https:\/\//, "must be an https:// URL"), RepositoryCredentialsSchema)
+      .default({}),
+  })
+  .strict();
+
 const EnvironmentSchema = z.object({
   appId: z.string().regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/, "Invalid Android application ID"),
   appName: z.string(),
 
   iosBundleId: z.string().optional(),
   deepLinks: DeepLinksSchema.optional(),
+  /** This environment's iOS entitlement overrides, applied over the top-level `ios.entitlements`. */
+  ios: IosAppSchema.optional(),
   /** This environment's native files; replaces the top-level `nativeFiles` for a platform it lists. */
   nativeFiles: z
     .object({ android: z.array(z.string().min(1)).optional(), ios: z.array(z.string().min(1)).optional() })
@@ -422,7 +493,14 @@ export function legacyConfigNotes(raw: unknown): string[] {
  * - `pluginsDir`: where those packages are installed.
  * - `webDir`: the web app's build output.
  * - `pluginConfig`: values for `${key}` placeholders in plugin manifests.
- * - `environments`: app id, name, optional iOS bundle id and deep link overrides per environment.
+ * - `environments`: app id, name, optional iOS bundle id, deep link and iOS entitlement overrides per
+ *   environment.
+ * - `ios.entitlements`: iOS entitlements that override plugins' (`null` removes one).
+ * - `ios.infoPlist`: `Info.plist` keys that override plugins' `ios.infoPlist` (`null` removes one).
+ * - `ios.privacyManifest`: the app's own privacy manifest, merged with the shell's and plugins'.
+ * - `android.metaData`: application-level `<meta-data>` that overrides plugins' (`null` removes one).
+ * - `android.platformVersions`: Gradle platform (BoM) versions that override plugins'.
+ * - `android.repositoryCredentials`: environment variables with the login for plugins' Maven repositories.
  * - `icon`, `launchBackground`, `splash`, `orientation`: app look and orientation.
  * - `deepLinks`: custom URL schemes and verified web domains the app opens for.
  * - `keyboard`: keyboard behaviour in the web view.
@@ -461,6 +539,10 @@ export const WefterConfigSchema = z.preprocess(
     localization: LocalizationSchema.optional(),
 
     nativeFiles: NativeFilesSchema.optional(),
+
+    ios: IosTopLevelSchema.optional(),
+
+    android: AndroidAppSchema.optional(),
 
     deepLinks: DeepLinksSchema.optional(),
 

@@ -4,6 +4,10 @@
  * readable reports and exit codes.
  */
 
+import { search } from "./commands/search.js";
+import { bridgeNameWarning } from "@wefterjs/registry-codegen";
+import { askYesNo, canAskInTerminal, terminalCapabilityConfirm } from "./ui/confirm.js";
+import { CAPABILITY_LOCKFILE, formatNewCapabilities } from "./plugins/capability-lock.js";
 import { statSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import chalk from "chalk";
@@ -22,14 +26,14 @@ import { run, runAll, runIos, type RunPlatform } from "./commands/run.js";
 import { attachRunSession } from "./commands/run-interactive.js";
 import { openRunLog } from "./process/run-log.js";
 import { configureUi, setTerminalStreams, uiSettings, writeLine } from "./ui/terminal.js";
-import { debugRetryCommand, printBuildResult, printFailure, printWarning } from "./ui/report.js";
+import { debugRetryCommand, formatSize, printBuildResult, printFailure, printWarning } from "./ui/report.js";
 import { eject } from "./commands/eject.js";
 import { audit } from "./commands/audit.js";
 import { add } from "./commands/add.js";
 import { createPlugin } from "./commands/create-plugin.js";
 import { iconGenerate } from "./commands/icon.js";
 import { splashGenerate } from "./commands/splash.js";
-import { pluginValidate } from "./commands/plugin-validate.js";
+import { pluginChecksum, pluginValidate } from "./commands/plugin-validate.js";
 import { checkDeepLinkDomains, deepLinkFiles } from "./commands/deep-links.js";
 import { runAllChecks } from "./doctor/checks.js";
 import { runReleaseReadinessChecks } from "./doctor/release-readiness.js";
@@ -141,15 +145,31 @@ program
   )
   .argument("[projectDir]", "project root directory", process.cwd())
   .option("--update-lock", "accept plugin versions that drifted from wefter.lock.json and re-lock them", false)
-  .action(async (projectDir: string, opts: { updateLock: boolean }) => {
+  .option(
+    "--accept-capabilities",
+    "accept capabilities plugins ask for that wefter.capabilities.lock.json doesn't list yet",
+    false,
+  )
+  .action(async (projectDir: string, opts: { updateLock: boolean; acceptCapabilities: boolean }) => {
     try {
       const root = resolve(projectDir);
-      const result = await sync(root, { updateLock: opts.updateLock });
+      const result = await sync(root, {
+        updateLock: opts.updateLock,
+        acceptCapabilities: opts.acceptCapabilities,
+        confirmCapabilities: terminalCapabilityConfirm(),
+      });
       logger.success(`Synced ${result.plugins.length} plugin(s): ${result.plugins.join(", ")}`);
       for (const note of legacyConfigNotes(readRawConfig(root))) logger.warn(`wefter.config.json: ${note}`);
       for (const warning of result.warnings) logger.warn(warning);
+      if (result.capabilityLockCreated) {
+        logger.info(`Recorded each plugin's capabilities in ${CAPABILITY_LOCKFILE}; commit it.`);
+      } else if (Object.keys(result.newCapabilities).length > 0) {
+        logger.info(`Accepted new plugin capabilities:\n${formatNewCapabilities(result.newCapabilities)}`);
+      }
       if (result.languages.length > 1) logger.info(`Languages: ${result.languages.join(", ")}`);
       if (result.systemUI) logger.info(`Screen: ${result.systemUI}`);
+      const launching = [...new Set([...result.appHooks.launch.android, ...result.appHooks.launch.ios])];
+      if (launching.length > 0) logger.info(`Run code at app launch: ${launching.join(", ")}`);
       const syncedConfig = loadWefterConfig(root);
       try {
         const outputRoot = resolveOutputRoot(root, syncedConfig.build.output, syncedConfig.webDir);
@@ -198,6 +218,7 @@ interface BuildCliOptions {
   simulator?: string;
   strict: boolean;
   clean: boolean;
+  acceptCapabilities: boolean;
   json: boolean;
   debug: boolean;
 }
@@ -220,6 +241,7 @@ function buildFlags(projectDir: string, opts: BuildCliOptions): string[] {
   if (opts.unsigned) flags.push("--unsigned");
   if (opts.strict) flags.push("--strict");
   if (opts.clean) flags.push("--clean");
+  if (opts.acceptCapabilities) flags.push("--accept-capabilities");
   return flags;
 }
 
@@ -274,6 +296,7 @@ program
   .option("--simulator <name>", "iOS: build for this simulator (name or UDID) instead of devices")
   .option("--strict", "treat release check warnings as errors", false)
   .option("--clean", "clean the native build caches first", false)
+  .option("--accept-capabilities", "accept new capabilities plugins ask for (see wefter sync)", false)
   .option("--json", "print the result as JSON on stdout (progress goes to stderr)", false)
   .option("--debug", "stream the full Xcode/Gradle output instead of a progress spinner", false)
   .action(async (platform: string, projectDir: string, opts: BuildCliOptions) => {
@@ -305,6 +328,7 @@ program
         simulator: opts.simulator,
         strict: opts.strict,
         clean: opts.clean,
+        acceptCapabilities: opts.acceptCapabilities,
         onWarning: printWarning,
       });
       const config = loadWefterConfig(root);
@@ -488,14 +512,72 @@ program
       for (const plugin of result.plugins) {
         const permissions = plugin.permissions.length > 0 ? plugin.permissions.join(", ") : "none";
         const gradle = plugin.gradleDependencies.length > 0 ? `, gradle: ${plugin.gradleDependencies.join(", ")}` : "";
-        logger.info(`  ${plugin.name} — permissions: ${permissions}${gradle}`);
+        const wefter = plugin.wefter ? `wefter ${plugin.wefter}` : "no wefter range";
+        logger.info(
+          `  ${plugin.name} (${plugin.platforms.join(", ")}; ${wefter}) — permissions: ${permissions}${gradle}`,
+        );
         for (const component of plugin.components) {
           logger.info(`    component: ${component.type} ${component.name}${component.exported ? " (exported)" : ""}`);
         }
+        for (const [key, value] of Object.entries(plugin.entitlements)) {
+          logger.info(`    entitlement: ${key} = ${JSON.stringify(value)}`);
+        }
+        for (const [key, value] of Object.entries(plugin.infoPlist)) {
+          logger.info(`    Info.plist: ${key} = ${JSON.stringify(value)}`);
+        }
+        for (const name of plugin.metaData) logger.info(`    meta-data: ${name}`);
+        for (const name of plugin.queries.packages) logger.info(`    queries package: ${name}`);
+        for (const intent of plugin.queries.intents) {
+          const data = Object.entries(intent.data ?? {})
+            .map(([key, value]) => `${key}=${value}`)
+            .join(" ");
+          logger.info(`    queries intent: ${intent.action}${data ? ` (${data})` : ""}`);
+        }
+        if (plugin.resources.android.length > 0) {
+          logger.info(`    Android resources: ${plugin.resources.android.join(", ")}`);
+        }
+        if (plugin.resources.ios.length > 0) logger.info(`    iOS resources: ${plugin.resources.ios.join(", ")}`);
+        if (plugin.privacyManifest) logger.info("    privacy manifest: merged into the app's PrivacyInfo.xcprivacy");
+        for (const platform of plugin.gradlePlatforms) logger.info(`    Gradle platform: ${platform}`);
+        for (const binary of plugin.binaries) {
+          const size = binary.size === null ? "missing" : formatSize(binary.size);
+          logger.info(
+            `    ${binary.platform} binary: ${binary.path} (${size}${binary.hasChecksum ? ", sha256 checked" : ""})`,
+          );
+        }
+        for (const url of plugin.repositories) logger.info(`    Maven repository: ${url}`);
+        if (plugin.appHooks.android.length > 0) {
+          logger.info(`    Android app hooks: ${plugin.appHooks.android.join(", ")}`);
+        }
+        if (plugin.appHooks.ios.length > 0) logger.info(`    iOS app hooks: ${plugin.appHooks.ios.join(", ")}`);
+        for (const id of plugin.backgroundTasks) logger.info(`    iOS background task: ${id}`);
+      }
+      if (result.launchHooks.length > 0) {
+        logger.info(`Run code at every app launch, before the first screen: ${result.launchHooks.join(", ")}`);
       }
 
+      if (result.compatibilityErrors.length > 0) {
+        logger.error("Plugin compatibility problems (wefter sync will fail):");
+        for (const error of result.compatibilityErrors) logger.error(`  - ${error}`);
+      }
+      if (result.compatibilityWarnings.length > 0) {
+        logger.warn("Plugin compatibility warnings:");
+        for (const warning of result.compatibilityWarnings) logger.warn(`  - ${warning}`);
+      }
       if (result.unresolvedRegisteredPlugins.length > 0) {
         logger.warn(`Declared but not installed: ${result.unresolvedRegisteredPlugins.join(", ")}`);
+      }
+      if (result.repositoryWarnings.length > 0) {
+        logger.warn("Extra Maven repositories:");
+        for (const warning of result.repositoryWarnings) logger.warn(`  - ${warning}`);
+      }
+      if (result.binaryWarnings.length > 0) {
+        logger.warn("Prebuilt libraries without a checksum:");
+        for (const warning of result.binaryWarnings) logger.warn(`  - ${warning}`);
+      }
+      if (result.entitlementApprovalWarnings.length > 0) {
+        logger.warn("iOS entitlements that need Apple's approval:");
+        for (const warning of result.entitlementApprovalWarnings) logger.warn(`  - ${warning}`);
       }
       if (result.exportedComponentWarnings.length > 0) {
         logger.warn("Exported components (reachable from outside the app):");
@@ -532,9 +614,18 @@ program
   )
   .argument("<plugin>", "npm package name, optionally with a version or dist-tag (e.g. name@1.0.0)")
   .argument("[projectDir]", "project root directory", process.cwd())
-  .action(async (plugin: string, projectDir: string) => {
+  .option("-y, --yes", "accept the plugin's capabilities without asking (for CI)", false)
+  .action(async (plugin: string, projectDir: string, opts: { yes: boolean }) => {
     try {
-      const result = await add(resolve(projectDir), plugin);
+      const result = await add(resolve(projectDir), plugin, {
+        yes: opts.yes,
+        confirm: canAskInTerminal()
+          ? async (name, capabilities) => {
+              logger.info(`${name} asks for:\n${capabilities.map((c) => `  - ${c}`).join("\n")}`);
+              return askYesNo("Add it?");
+            }
+          : undefined,
+      });
       if (result.alreadyDeclared) {
         logger.warn(`${plugin} is already declared in wefter.config.json — nothing to add.`);
         process.exitCode = 0;
@@ -547,6 +638,11 @@ program
         return;
       }
       logger.success(`Added ${plugin}@${result.resolvedVersion} to wefter.config.json.`);
+      if (result.capabilities === null) {
+        logger.info("Its capabilities will be listed by `wefter sync` once it is installed.");
+      } else if (opts.yes && result.capabilities.length > 0) {
+        logger.info(`Accepted its capabilities:\n${result.capabilities.map((c) => `  - ${c}`).join("\n")}`);
+      }
       logger.info(`Now install it with your package manager:`);
       logger.info(`  ${result.installHint}`);
       logger.info("Then run `wefter sync` to weave it into the native project.");
@@ -554,6 +650,34 @@ program
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       logger.error(`Add failed: ${message}`);
+      process.exitCode = 1;
+    }
+  });
+
+program
+  .command("search")
+  .description("Find Wefter plugins on npm (packages with the wefter-plugin keyword)")
+  .argument("[term]", "words to search for, e.g. payments", "")
+  .action(async (term: string) => {
+    try {
+      const results = await search(term);
+      if (results.length === 0) {
+        logger.info(`No plugins found${term ? ` for "${term}"` : ""}.`);
+        process.exitCode = 0;
+        return;
+      }
+      logger.bold(`Plugins (${results.length}):`);
+      for (const result of results) {
+        const badge = result.official ? " (official)" : "";
+        logger.info(
+          `  ${result.name}@${result.version}${badge}${result.description ? ` — ${result.description}` : ""}`,
+        );
+      }
+      logger.info("Add one with `wefter add <package>`.");
+      process.exitCode = 0;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logger.error(`Search failed: ${message}`);
       process.exitCode = 1;
     }
   });
@@ -567,6 +691,8 @@ program
     try {
       const dir = createPlugin(resolve(targetDir), name);
       logger.success(`Created plugin scaffold at ${dir}`);
+      const nameWarning = bridgeNameWarning(name, undefined);
+      if (nameWarning) logger.warn(nameWarning);
       logger.info("Next: implement your native logic in android/, then `wefter add` it into a test project.");
       process.exitCode = 0;
     } catch (err) {
@@ -634,6 +760,20 @@ pluginCommand
     for (const warning of result.warnings ?? []) logger.warn(warning);
     logger.success("Plugin is valid.");
     process.exitCode = 0;
+  });
+
+pluginCommand
+  .command("checksum")
+  .description('Print the SHA-256 Wefter checks for a prebuilt .aar or .xcframework (for "sha256" in plugin.json)')
+  .argument("<path>", "the .aar file or .xcframework folder")
+  .action((path: string) => {
+    try {
+      console.log(pluginChecksum(resolve(path)));
+      process.exitCode = 0;
+    } catch (err) {
+      logger.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    }
   });
 
 /** Adds a repeatable option's value to the values given so far. */

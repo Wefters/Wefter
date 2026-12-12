@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { extractRequiredPluginConfigKeys, mergeManifestEntries } from "../src/manifest-entries.js";
 import type { DiscoveredPlugin } from "../src/scan-plugins.js";
-import type { ManifestEntry } from "../src/schema/plugin-schema.js";
+import { PluginManifestSchema, type ManifestEntry } from "../src/schema/plugin-schema.js";
 
 function pluginWithEntries(name: string, entries: ManifestEntry[]): DiscoveredPlugin {
   return {
@@ -183,5 +183,201 @@ describe("extractRequiredPluginConfigKeys", () => {
     };
     const keys = extractRequiredPluginConfigKeys(pluginWithEntries("browser", [entry]).manifest);
     expect(keys).toEqual([]);
+  });
+});
+
+/** Parses entries through the schema, as scanPlugins does, so defaults and checks apply. */
+function parsedPlugin(name: string, entries: unknown[]): DiscoveredPlugin {
+  return {
+    packageDir: `/fake/${name}`,
+    manifest: PluginManifestSchema.parse({ name, manifestVersion: 2, android: { manifestEntries: entries } }),
+  };
+}
+
+describe("mergeManifestEntries: services, receivers and providers", () => {
+  it("renders a service with its intent filter", () => {
+    setup();
+    mergeManifestEntries(
+      [
+        parsedPlugin("push", [
+          {
+            type: "service",
+            name: ".PushMessagingService",
+            intentFilters: [{ action: "com.google.firebase.MESSAGING_EVENT" }],
+          },
+        ]),
+      ],
+      manifestPath,
+    );
+
+    expect(readFileSync(manifestPath, "utf-8")).toContain(
+      [
+        "        <service",
+        '            android:name=".PushMessagingService"',
+        '            android:exported="false">',
+        "            <intent-filter>",
+        '                <action android:name="com.google.firebase.MESSAGING_EVENT" />',
+        "            </intent-filter>",
+        "        </service>",
+      ].join("\n"),
+    );
+  });
+
+  it("renders a foreground service type, and an exported receiver", () => {
+    setup();
+    mergeManifestEntries(
+      [
+        parsedPlugin("sync", [
+          { type: "service", name: ".SyncService", foregroundServiceType: "dataSync|mediaPlayback" },
+          {
+            type: "receiver",
+            name: ".SyncBootReceiver",
+            exported: true,
+            intentFilters: [{ action: "android.intent.action.BOOT_COMPLETED" }],
+          },
+        ]),
+      ],
+      manifestPath,
+    );
+
+    const manifest = readFileSync(manifestPath, "utf-8");
+    expect(manifest).toContain('android:foregroundServiceType="dataSync|mediaPlayback"');
+    expect(manifest).toContain(
+      '<receiver\n            android:name=".SyncBootReceiver"\n            android:exported="true">',
+    );
+  });
+
+  it("renders a provider with authorities, grantUriPermissions and meta-data, filling placeholders", () => {
+    setup();
+    mergeManifestEntries(
+      [
+        parsedPlugin("pdf", [
+          {
+            type: "provider",
+            name: "androidx.core.content.FileProvider",
+            authorities: "${applicationId}.pdf.${suffix}",
+            grantUriPermissions: true,
+            metaData: [
+              { name: "android.support.FILE_PROVIDER_PATHS", resource: "@xml/pdf_paths" },
+              { name: "com.example.KEY", value: "${apiKey}" },
+            ],
+          },
+        ]),
+      ],
+      manifestPath,
+      { suffix: "files", apiKey: "k-123" },
+    );
+
+    expect(readFileSync(manifestPath, "utf-8")).toContain(
+      [
+        "        <provider",
+        '            android:name="androidx.core.content.FileProvider"',
+        '            android:authorities="${applicationId}.pdf.files"',
+        '            android:grantUriPermissions="true"',
+        '            android:exported="false">',
+        '            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/pdf_paths" />',
+        '            <meta-data android:name="com.example.KEY" android:value="k-123" />',
+        "        </provider>",
+      ].join("\n"),
+    );
+  });
+
+  it("fails when two plugins declare the same component class, naming both", () => {
+    setup();
+    const entry = { type: "receiver", name: ".AlarmReceiver" };
+    expect(() =>
+      mergeManifestEntries([parsedPlugin("alarms", [entry]), parsedPlugin("reminders", [entry])], manifestPath),
+    ).toThrow(/Plugins "alarms" and "reminders" both declare the component "\.AlarmReceiver"/);
+  });
+
+  it("fails when two providers share an authority", () => {
+    setup();
+    const provider = (name: string) => ({ type: "provider", name, authorities: "${applicationId}.files" });
+    expect(() =>
+      mergeManifestEntries(
+        [parsedPlugin("a", [provider(".AProvider")]), parsedPlugin("b", [provider(".BProvider")])],
+        manifestPath,
+      ),
+    ).toThrow(/both declare the provider authority "\$\{applicationId\}\.files"/);
+  });
+
+  it("fails when a plugin declares a component or authority the shell already has", () => {
+    setup();
+    expect(() =>
+      mergeManifestEntries(
+        [
+          parsedPlugin("files", [
+            { type: "provider", name: ".FilesProvider", authorities: "${applicationId}.wefter.files" },
+          ]),
+        ],
+        manifestPath,
+      ),
+    ).toThrow(/WefterFiles\.uriFor/);
+  });
+});
+
+describe("extractRequiredPluginConfigKeys: provider fields", () => {
+  it("finds placeholders in authorities and meta-data values and resources", () => {
+    const { manifest } = parsedPlugin("maps", [
+      {
+        type: "provider",
+        name: ".MapsProvider",
+        authorities: "${applicationId}.${mapsAuthority}",
+        metaData: [
+          { name: "com.google.android.geo.API_KEY", value: "${mapsApiKey}" },
+          { name: "icon", resource: "@drawable/${iconName}" },
+        ],
+      },
+    ]);
+    expect(extractRequiredPluginConfigKeys(manifest).sort()).toEqual(["iconName", "mapsApiKey", "mapsAuthority"]);
+  });
+});
+
+describe("manifest entry schema", () => {
+  const parse = (entry: Record<string, unknown>) =>
+    PluginManifestSchema.safeParse({ name: "x", android: { manifestEntries: [entry] } });
+  const message = (entry: Record<string, unknown>) => {
+    const result = parse(entry);
+    return result.success ? "" : result.error.message;
+  };
+
+  it("allows each field only on its type", () => {
+    expect(message({ type: "service", name: ".S", launchMode: "singleTop" })).toContain(
+      'is only allowed on a \\"activity\\" entry, not a \\"service\\"',
+    );
+    expect(message({ type: "activity", name: ".A", foregroundServiceType: "dataSync" })).toContain(
+      'is only allowed on a \\"service\\" entry',
+    );
+    expect(message({ type: "receiver", name: ".R", authorities: "x" })).toContain(
+      'is only allowed on a \\"provider\\" entry',
+    );
+  });
+
+  it("requires authorities on a provider", () => {
+    expect(message({ type: "provider", name: ".P" })).toContain('is required on a \\"provider\\" entry');
+  });
+
+  it("allows a fully qualified class name only on a provider", () => {
+    expect(parse({ type: "provider", name: "androidx.core.content.FileProvider", authorities: "a" }).success).toBe(
+      true,
+    );
+    expect(message({ type: "service", name: "com.example.Service" })).toContain(
+      "single-segment relative class reference",
+    );
+  });
+
+  it("rejects an unknown foreground service type", () => {
+    expect(message({ type: "service", name: ".S", foregroundServiceType: "dataSync|teleport" })).toContain(
+      '\\"teleport\\" is not a foreground service type',
+    );
+  });
+
+  it("needs exactly one of value or resource on meta-data", () => {
+    expect(message({ type: "service", name: ".S", metaData: [{ name: "k" }] })).toContain(
+      'needs exactly one of \\"value\\" or \\"resource\\"',
+    );
+    expect(
+      message({ type: "service", name: ".S", metaData: [{ name: "k", value: "a", resource: "@xml/b" }] }),
+    ).toContain("needs exactly one");
   });
 });

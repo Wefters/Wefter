@@ -250,6 +250,8 @@ class MainActivity : AppCompatActivity() {
      * @return Whether a page was restored.
      */
     private fun restoreWebViewState(savedInstanceState: Bundle): Boolean {
+        // Android hands us back a Bundle and a prayer. Dev server builds skip it, because restoring a stale
+        // localhost page is how you lose an hour wondering why your fucking change isn't showing.
         if (isDevServerBuild()) return false
         return webView.restoreState(savedInstanceState)?.let { it.size > 0 } ?: false
     }
@@ -452,6 +454,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Serves a bundled file through the asset loader, adding the Content Security Policy header. */
     private fun interceptWithCsp(request: WebResourceRequest): WebResourceResponse? {
+        // WebViewAssetLoader can't add a CSP header on its own, because of course it fucking can't. So we do it.
         val response = assetLoader.shouldInterceptRequest(request.url) ?: return null
         val headers =
                 (response.responseHeaders
@@ -720,6 +723,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Shows the "unreachable" message once, clears the page and schedules a retry. */
     private fun handleDevServerUnreachable() {
+        // Dev server's dead. Probably you hit Ctrl+C. One toast, not fifty, because spamming toasts is a war crime.
         clearDevServerWatchdog()
         if (!usingDevServer) return
         usingDevServer = false
@@ -746,6 +750,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Shown when the web renderer keeps crashing. */
     private fun showRendererDeadFallback() {
+        // The WebView renderer shat itself and died. We put up a polite white screen and pretend it's fine.
         val message =
                 TextView(this).also {
                     it.text = WefterText.get(this, "app.crashed")

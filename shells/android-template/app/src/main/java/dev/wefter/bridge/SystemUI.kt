@@ -228,6 +228,8 @@ internal class SystemUI(
 
     /** Asks Android to keep its back gesture off the protected areas (Android 10+). */
     private fun applyEdgeProtection() {
+        // Carving out rectangles so Android's back gesture stops eating swipes meant for the page. Dp to px,
+        // CSS to Rect, every fucking unit converted twice. Pre-Q phones get nothing. Upgrade, grandpa.
         val view = webView ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val density = activity.resources.displayMetrics.density

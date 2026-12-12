@@ -150,6 +150,7 @@ public final class BridgeDispatcher: NSObject, WKScriptMessageHandler {
 
     /// A string as a quoted JavaScript literal.
     private func jsStringLiteral(_ value: String) -> String {
+        // Escaping a string for JS by pretending it's JSON. Disgusting. Works perfectly. Not sorry.
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) else {
             return "\"\""
         }

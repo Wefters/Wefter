@@ -75,6 +75,8 @@ function writeEnvironmentXcconfigs(configDir: string, env: string): void {
       "// WEFTER-ENV-CONFIG-END",
       "// WEFTER-DEEPLINKS-START",
       "// WEFTER-DEEPLINKS-END",
+      "// WEFTER-ENTITLEMENTS-START",
+      "// WEFTER-ENTITLEMENTS-END",
       "",
     ].join("\n"),
     [`Debug-${capitalize(env)}.xcconfig`]: `#include "Debug.xcconfig"\n#include "Environment-${env}.xcconfig"\n`,

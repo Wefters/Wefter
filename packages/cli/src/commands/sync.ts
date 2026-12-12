@@ -3,10 +3,11 @@
  * built web app. Run it after changing the config, adding or updating a plugin, or rebuilding the web app.
  */
 
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import {
   auditPluginPermissions,
+  checkPluginCompatibility,
   computeGradleMerge,
   copyAndroidNativeSource,
   copyIosNativeSource,
@@ -18,13 +19,41 @@ import {
   injectSplashConfig,
   mergeGradleDeps,
   mergeInfoPlist,
+  mergeIosEntitlements,
   mergeManifestEntries,
+  needsAppleApproval,
   mergePermissions,
   mergeProguardRules,
+  findNativeSourceCollisions,
+  supportsPlatform,
   validatePluginDirectory,
+  mergeApplicationExtras,
+  mergeIosInfoPlistKeys,
+  writeIosInfoPlistKeys,
+  copyAndroidPluginResources,
+  copyIosPluginResources,
+  findAndroidResourceClashes,
+  findIosResourceClashes,
+  injectAndroidResourceDirs,
+  hasPluginResources,
+  parsePlist,
+  writeMergedPrivacyManifest,
+  copyAndroidAars,
+  copyIosXcframeworks,
+  findBinaryClashes,
+  mergeMavenRepositories,
+  type MergedRepository,
+  type IosEntitlements,
+  type IosInfoPlistKeys,
+  type MergedApplicationExtras,
   type MergedManifestEntry,
+  type PrivacyManifestSource,
   type PluginExtraction,
   type PluginExtractionSwift,
+  collectBackgroundTasks,
+  LAUNCH_HOOKS,
+  type BackgroundTask,
+  type DiscoveredPlugin,
 } from "@wefterjs/registry-codegen";
 import {
   androidAppModuleDir,
@@ -55,6 +84,7 @@ import {
   pluginsDirPath,
 } from "../config/project-paths.js";
 import { runTransactionalSync } from "../utils/transactional-sync.js";
+import { CLI_VERSION } from "../internal/version.js";
 import { resetDevServerUrl } from "../native/inject-dev-server.js";
 import { resetDevServerUrlIos, resetNetworkSecurityExceptionsIos } from "../native/inject-dev-server-ios.js";
 import { injectNamespace, weaveAndroidNamespace } from "../native/namespace.js";
@@ -85,9 +115,19 @@ import {
   iosEntitlementsPath,
 } from "../native/inject-deep-links.js";
 import { resolveDeepLinks, type ResolvedDeepLinks } from "../config/deep-links.js";
+import { deepLinkEntitlements, injectEntitlementsIos } from "../native/inject-entitlements.js";
 import { androidAppPermissions, iosAppUsageDescriptions } from "../config/app-permissions.js";
 import { shellTemplatePath, iosShellTemplatePath } from "../native/shell-template.js";
 import { resolveRegisteredPlugins, unresolvedRegisteredPlugins } from "../plugins/registry.js";
+import {
+  CAPABILITY_LOCKFILE,
+  currentCapabilities,
+  findNewCapabilities,
+  formatNewCapabilities,
+  readCapabilityLock,
+  writeCapabilityLock,
+  type NewCapabilities,
+} from "../plugins/capability-lock.js";
 import { checkLockDrift, writeLockfile } from "../plugins/lockfile.js";
 import { writeSyncMarker } from "../plugins/sync-freshness.js";
 import { runHook } from "../hooks/run-hook.js";
@@ -127,6 +167,26 @@ export interface SyncResult {
   webAssetsDir: string;
   environments: string[];
   deepLinks: Record<string, ResolvedDeepLinks>;
+  /** Each environment's iOS entitlements: Universal Links domains, plugins' and the app's overrides. */
+  iosEntitlements: Record<string, IosEntitlements>;
+  /** Application-level `<meta-data>` and `<queries>` written to `AndroidManifest.xml`. */
+  androidApplicationExtras: MergedApplicationExtras;
+  /** `Info.plist` keys from plugins' and the app's `ios.infoPlist`. */
+  iosInfoPlistKeys: IosInfoPlistKeys;
+  /** Plugins whose `resources/` were copied in, per platform. */
+  pluginResources: { android: string[]; ios: string[] };
+  /** Plugins (and "the app") whose privacy manifests were merged into the app's. */
+  privacyManifestSources: string[];
+  /** Plugins' extra Maven repositories written to `settings.gradle.kts`. */
+  mavenRepositories: MergedRepository[];
+  /** Plugins' prebuilt libraries linked in: `.aar` paths in the app module, `.xcframework` target names. */
+  binaries: { android: string[]; ios: string[] };
+  /** Plugins that run code outside the app's screen: at launch, and in iOS background tasks. */
+  appHooks: AppHooksSummary;
+  /** Capabilities accepted in this sync that the capability lockfile didn't list, by plugin. */
+  newCapabilities: NewCapabilities;
+  /** Whether this sync created `wefter.capabilities.lock.json`, recording every plugin's capabilities. */
+  capabilityLockCreated: boolean;
 
   iosOutFile: string;
   iosPluginSourceDir: string;
@@ -137,8 +197,47 @@ export interface SyncResult {
   languages: string[];
   /** The system bars, gestures, sound and text settings that differ from an ordinary app, or `null`. */
   systemUI: string | null;
-  /** Problems with `frames`, `localization` and plugins' Gradle plugins that don't stop the sync. */
+  /**
+   * Problems with plugin compatibility, `frames`, `localization` and plugins' Gradle plugins that don't stop
+   * the sync.
+   */
   warnings: string[];
+}
+
+/**
+ * A warning per entitlement Apple must approve before the app can be signed with it, naming the
+ * environments that use it.
+ */
+function entitlementApprovalWarnings(byEnv: Record<string, IosEntitlements>): string[] {
+  // HealthKit, CarPlay and friends need Apple's blessing, and Apple takes its sweet fucking time.
+  // So we tell people now, not the night before launch.
+  const envsByKey = new Map<string, string[]>();
+  for (const [env, entitlements] of Object.entries(byEnv)) {
+    for (const key of Object.keys(entitlements).filter(needsAppleApproval)) {
+      envsByKey.set(key, [...(envsByKey.get(key) ?? []), env]);
+    }
+  }
+  return [...envsByKey].map(
+    ([key, envs]) =>
+      `iOS entitlement "${key}" (${envs.join(", ")}) needs Apple's approval: request it for the App ID in ` +
+      `your Apple Developer account before signing.`,
+  );
+}
+
+/** The app's own privacy manifest from `ios.privacyManifest`, if it sets one. */
+function appPrivacyManifest(projectDir: string, path: string | undefined): PrivacyManifestSource[] {
+  if (path === undefined) return [];
+  const file = resolve(projectDir, path);
+  if (!existsSync(file)) {
+    throw new Error(`wefter.config.json's "ios.privacyManifest" points to ${path}, which doesn't exist.`);
+  }
+  let problem: string;
+  try {
+    return [{ source: "the app", manifest: parsePlist(readFileSync(file, "utf-8")) }];
+  } catch (error) {
+    problem = (error as Error).message;
+  }
+  throw new Error(`wefter.config.json's "ios.privacyManifest" (${path}): ${problem}`);
 }
 
 /** Build caches kept when the native project is regenerated, so rebuilds stay incremental. */
@@ -190,24 +289,121 @@ function recreateIosNativeShell(projectDir: string): void {
 export interface SyncOptions {
   requireWebAssets?: boolean;
   updateLock?: boolean;
+  /** Accept capabilities plugins ask for that `wefter.capabilities.lock.json` doesn't list yet. */
+  acceptCapabilities?: boolean;
+  /**
+   * Asked when plugins ask for new capabilities and `acceptCapabilities` isn't set; resolve `true` to
+   * accept them. Without it, sync fails on new capabilities.
+   */
+  confirmCapabilities?: (added: NewCapabilities) => Promise<boolean>;
+}
+
+/**
+ * Checks plugins' capabilities against `wefter.capabilities.lock.json`, before anything is written.
+ *
+ * @returns The capabilities to record, the new ones, and whether there was no lockfile (a first sync
+ * records everything).
+ * @throws {Error} When there are new capabilities and nobody accepted them.
+ */
+async function checkCapabilities(
+  projectDir: string,
+  plugins: DiscoveredPlugin[],
+  options: SyncOptions,
+): Promise<{ current: Record<string, string[]>; added: NewCapabilities; created: boolean }> {
+  // A plugin update that quietly asks for more is a sneaky little shit until proven otherwise. So we ask.
+  const current = currentCapabilities(plugins);
+  const lock = readCapabilityLock(projectDir);
+  if (lock === null) return { current, added: {}, created: true };
+  const added = findNewCapabilities(current, lock);
+  if (Object.keys(added).length === 0 || options.acceptCapabilities) return { current, added, created: false };
+  if (options.confirmCapabilities && (await options.confirmCapabilities(added))) {
+    return { current, added, created: false };
+  }
+  throw new Error(
+    `Plugins ask for capabilities ${CAPABILITY_LOCKFILE} doesn't list:\n${formatNewCapabilities(added)}\n` +
+      `Review them, then run \`wefter sync --accept-capabilities\` to accept them (and commit the lockfile).`,
+  );
+}
+
+/** Which plugins run code outside the app's screen, for the sync result and warnings. */
+export interface AppHooksSummary {
+  /** Plugins with a launch hook, per platform, in plugin order. */
+  launch: { android: string[]; ios: string[] };
+  /** Plugins with any app lifecycle hook (launch, memory, push, background), per platform. */
+  any: { android: string[]; ios: string[] };
+  /** The iOS background tasks registered at launch. */
+  backgroundTasks: BackgroundTask[];
+}
+
+/** Summarises the app lifecycle hooks found in each plugin's source. */
+function describeAppHooks(
+  androidPlugins: DiscoveredPlugin[],
+  iosPlugins: DiscoveredPlugin[],
+  extraction: Map<string, PluginExtraction>,
+  iosExtraction: Map<string, PluginExtractionSwift>,
+  backgroundTasks: BackgroundTask[],
+): AppHooksSummary {
+  const hooksOf = (plugins: DiscoveredPlugin[], found: Map<string, { appHooks?: string[] }>) =>
+    plugins.map((p) => ({ name: p.manifest.name, hooks: found.get(p.manifest.name)?.appHooks ?? [] }));
+  const android = hooksOf(androidPlugins, extraction);
+  const ios = hooksOf(iosPlugins, iosExtraction);
+  const withLaunch = (list: typeof android) =>
+    list.filter((p) => p.hooks.some((h) => LAUNCH_HOOKS.has(h))).map((p) => p.name);
+  const withAny = (list: typeof android) => list.filter((p) => p.hooks.length > 0).map((p) => p.name);
+  return {
+    launch: { android: withLaunch(android), ios: withLaunch(ios) },
+    any: { android: withAny(android), ios: withAny(ios) },
+    backgroundTasks,
+  };
+}
+
+/**
+ * Warnings for an ejected project made from a template older than app lifecycle hooks: sync doesn't
+ * update its `AndroidManifest.xml`, `WefterApplication.kt` or `PluginHost.swift`, so the hooks of its
+ * plugins would never run (or, on iOS, not compile).
+ */
+function ejectedAppHookWarnings(manifestPath: string, iosAppDirPath: string, hooks: AppHooksSummary): string[] {
+  // Ejected projects wanted freedom. Now they own the mess. All we can do is point at it and say "well, shit".
+  const warnings: string[] = [];
+  const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf-8") : "");
+  if (hooks.any.android.length > 0 && !/android:name="[\w.]*WefterApplication"/.test(read(manifestPath))) {
+    warnings.push(
+      `${hooks.any.android.map((n) => `"${n}"`).join(", ")} declare Android app lifecycle hooks, but this ` +
+        `ejected project has no WefterApplication, so they never run. Copy WefterApplication.kt from the ` +
+        `Android template and set android:name=".WefterApplication" on <application>.`,
+    );
+  }
+  const iosUsesHooks = hooks.any.ios.length > 0 || hooks.backgroundTasks.length > 0;
+  if (iosUsesHooks && !read(join(iosAppDirPath, "PluginHost.swift")).includes("GeneratedRegistry.pluginTypes")) {
+    const names = [...new Set([...hooks.any.ios, ...hooks.backgroundTasks.map((t) => t.plugin)])];
+    warnings.push(
+      `${names.map((n) => `"${n}"`).join(", ")} use iOS app lifecycle hooks, but this ejected project's ` +
+        `PluginHost.swift, WefterPlugin.swift and AppDelegate.swift predate them. Copy them from the iOS template.`,
+    );
+  }
+  return warnings;
 }
 
 /**
  * Syncs the native projects.
  *
- * 1. Loads and validates the declared plugins and checks them against the lockfile.
+ * 1. Loads and validates the declared plugins, checks they work with this CLI and with each other (format
+ *    version, `wefter` range, unique bridge names, no clashing native files or types), and checks them
+ *    against the lockfile.
  * 2. Regenerates both native projects from the templates (ejected projects are updated in place).
  * 3. Copies the web app, plugin sources and splash screen in, and resets dev server settings.
- * 4. Merges plugin dependencies, permissions, components and ProGuard rules.
- * 5. Applies environments (adding native setups for ones beyond development and production), icons, splash, launch background, version, export compliance, orientation and
- *    deep link schemes.
+ * 4. Copies plugin resources and prebuilt libraries in, and merges plugin dependencies (with platforms and
+ *    Maven repositories), permissions, components, application
+ *    meta-data, queries, Info.plist keys, privacy manifests and ProGuard rules.
+ * 5. Applies environments (adding native setups for ones beyond development and production), icons, splash, launch background, version, export compliance, orientation,
+ *    deep link schemes and iOS entitlements (Universal Links, plugins' and the app's overrides).
  * 6. Generates the plugin registries and writes the lockfile and sync marker.
  *
  * The `wefter:sync` hooks run before and after. In an ejected project the changed files are restored if
  * anything fails.
  *
- * @throws {Error} When a plugin is invalid or missing a permission, plugin versions drifted, or the web app
- * has not been built.
+ * @throws {Error} When a plugin is invalid, needs another CLI version, clashes with another plugin or is
+ * missing a permission, plugin versions drifted, or the web app has not been built.
  */
 export async function sync(projectDir: string, options: SyncOptions = {}): Promise<SyncResult> {
   await runHook(projectDir, "sync", "before");
@@ -233,6 +429,9 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
   const iosNativeDependenciesPackagePathVar = iosNativeDependenciesPackagePath(projectDir);
   const iosAppIconSetDir = join(iosAppDir(projectDir), "Assets.xcassets/AppIcon.appiconset");
   const iosPbxprojPath = join(iosXcodeProjectPath(projectDir), "project.pbxproj");
+  const androidPluginResourcesDir = join(androidAppModuleDir(projectDir), "src/main/res-plugins");
+  const iosPluginResourcesDir = join(iosAppDir(projectDir), "Resources", "Plugins");
+  const iosPrivacyManifestPath = join(iosAppDir(projectDir), "PrivacyInfo.xcprivacy");
 
   /** The sync itself; wrapped in a transaction for ejected projects. */
   const doSync = async (): Promise<SyncResult> => {
@@ -240,6 +439,11 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
 
     const plugins = resolveRegisteredPlugins(pluginsDir, config.plugins);
     const unresolved = unresolvedRegisteredPlugins(pluginsDir, config.plugins);
+
+    const compatibility = checkPluginCompatibility(plugins, CLI_VERSION);
+    if (compatibility.errors.length > 0) {
+      throw new Error(`Plugin compatibility check failed:\n${compatibility.errors.map((e) => `  - ${e}`).join("\n")}`);
+    }
 
     const permissionViolations = auditPluginPermissions(plugins);
     if (permissionViolations.length > 0) {
@@ -264,9 +468,55 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
       if (validation.extraction) extraction.set(plugin.manifest.name, validation.extraction);
       if (validation.iosExtraction) iosExtraction.set(plugin.manifest.name, validation.iosExtraction);
     }
+    const capabilities = await checkCapabilities(projectDir, plugins, options);
 
-    const androidPlugins = plugins.filter((p) => existsSync(join(p.packageDir, "android")));
-    const iosPlugins = plugins.filter((p) => existsSync(join(p.packageDir, "ios")));
+    const androidPlugins = plugins.filter((p) => supportsPlatform(p, "android"));
+    const iosPlugins = plugins.filter((p) => supportsPlatform(p, "ios"));
+    const collisions = [
+      ...findNativeSourceCollisions(androidPlugins, "android"),
+      ...findNativeSourceCollisions(iosPlugins, "ios"),
+    ];
+    const resourceClashes = [
+      ...findAndroidResourceClashes(androidPlugins, ejected ? resDir : join(shellTemplatePath(), "app/src/main/res")),
+      ...findIosResourceClashes(
+        iosPlugins,
+        ejected ? iosAppDir(projectDir) : join(iosShellTemplatePath(), "WefterBridge"),
+      ),
+    ];
+    if (collisions.length > 0 || resourceClashes.length > 0) {
+      throw new Error(
+        `Plugins clash with each other:\n${[...collisions, ...resourceClashes].map((c) => `  - ${c}`).join("\n")}`,
+      );
+    }
+    const binaryClashes = findBinaryClashes(androidPlugins, iosPlugins);
+    if (binaryClashes.length > 0) {
+      throw new Error(`Plugins clash with each other:\n${binaryClashes.map((c) => `  - ${c}`).join("\n")}`);
+    }
+    const platformPins = config.android?.platformVersions ?? {};
+    const gradleMerge = computeGradleMerge(androidPlugins, platformPins);
+    if (gradleMerge.errors.length > 0) {
+      throw new Error(`Gradle dependencies can't be merged:\n${gradleMerge.errors.map((e) => `  - ${e}`).join("\n")}`);
+    }
+    const iosInfoPlistKeys = mergeIosInfoPlistKeys(iosPlugins, config.ios?.infoPlist);
+    const backgroundTasks = collectBackgroundTasks(iosPlugins, iosInfoPlistKeys);
+    if (backgroundTasks.errors.length > 0) {
+      throw new Error(`Plugins clash with each other:\n${backgroundTasks.errors.map((e) => `  - ${e}`).join("\n")}`);
+    }
+    const appHooks = describeAppHooks(androidPlugins, iosPlugins, extraction, iosExtraction, backgroundTasks.tasks);
+    const appPrivacy = appPrivacyManifest(projectDir, config.ios?.privacyManifest);
+
+    const deepLinks = Object.fromEntries(
+      Object.keys(config.environments).map((env) => [env, resolveDeepLinks(config, env)]),
+    );
+    const iosEntitlements: Record<string, IosEntitlements> = Object.fromEntries(
+      Object.entries(config.environments).map(([env, values]) => [
+        env,
+        mergeIosEntitlements(iosPlugins, deepLinkEntitlements(deepLinks[env].domains), {
+          ...config.ios?.entitlements,
+          ...values.ios?.entitlements,
+        }),
+      ]),
+    );
     checkNativeFiles(projectDir, config, plugins);
 
     if (!ejected) {
@@ -292,20 +542,42 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
 
     copyAndroidNativeSource(androidPlugins, pluginSourceDir, namespace);
     const iosPluginsWithNativeSource = copyIosNativeSource(iosPlugins, iosPluginSourceDirPath);
+    const androidResourceDirs = copyAndroidPluginResources(
+      androidPlugins,
+      androidPluginResourcesDir,
+      androidAppModuleDir(projectDir),
+    );
+    injectAndroidResourceDirs(buildGradlePath, androidResourceDirs);
+    const iosPluginsWithResources = copyIosPluginResources(iosPlugins, iosPluginResourcesDir);
+    const privacyManifestSources = writeMergedPrivacyManifest(iosPlugins, iosPrivacyManifestPath, appPrivacy);
 
-    const gradleDepsAdded = mergeGradleDeps(androidPlugins, buildGradlePath);
-    const gradleConflicts = computeGradleMerge(androidPlugins).conflicts;
-    const nativeDependenciesPackage = generateNativeDependenciesPackage(iosPlugins);
+    const aarPaths = copyAndroidAars(androidPlugins, androidAppModuleDir(projectDir));
+    const gradleDepsAdded = mergeGradleDeps(androidPlugins, buildGradlePath, { platformPins, aarPaths });
+    const gradleConflicts = gradleMerge.conflicts;
+    const mavenRepositories = mergeMavenRepositories(
+      androidPlugins,
+      join(androidProjectRootDir(projectDir), "settings.gradle.kts"),
+      config.android?.repositoryCredentials,
+    );
+    const xcframeworks = copyIosXcframeworks(iosPlugins, dirname(iosNativeDependenciesPackagePathVar));
+    const nativeDependenciesPackage = generateNativeDependenciesPackage(iosPlugins, xcframeworks);
     writeFileSync(iosNativeDependenciesPackagePathVar, nativeDependenciesPackage + "\n", "utf-8");
 
     const permissionsAdded = mergePermissions(androidPlugins, manifestPath, androidAppPermissions(config.permissions));
     const manifestEntriesAdded = mergeManifestEntries(androidPlugins, manifestPath, config.pluginConfig);
+    const androidApplicationExtras = mergeApplicationExtras(
+      androidPlugins,
+      manifestPath,
+      config.pluginConfig,
+      config.android?.metaData,
+    );
     const proguardRulesAdded = mergeProguardRules(androidPlugins, proguardRulesPath);
     const iosPermissionsAdded = mergeInfoPlist(
       iosPlugins,
       iosInfoPlistPathVar,
       iosAppUsageDescriptions(config.permissions),
     );
+    writeIosInfoPlistKeys(iosInfoPlistPathVar, iosInfoPlistKeys);
 
     const envNames = Object.keys(config.environments);
     ensureAndroidFlavors(buildGradlePath, envNames);
@@ -382,29 +654,36 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
     );
 
     const warnings = [
+      ...compatibility.warnings,
       ...framesWarnings(
         frames,
         plugins.map((p) => p.manifest.name),
       ),
       ...messages.warnings,
       ...gradlePlugins.conflicts.map((c) => `Gradle plugin version conflict: ${c}`),
+      ...entitlementApprovalWarnings(iosEntitlements),
+      ...backgroundTasks.skipped.map(
+        (t) =>
+          `Background task "${t.identifier}" of plugin "${t.plugin}" is not registered: wefter.config.json's ` +
+          `"ios.infoPlist" leaves it out of BGTaskSchedulerPermittedIdentifiers.`,
+      ),
+      ...(ejected ? ejectedAppHookWarnings(manifestPath, iosAppDir(projectDir), appHooks) : []),
     ];
 
-    const deepLinks = Object.fromEntries(
-      Object.keys(config.environments).map((env) => [env, resolveDeepLinks(config, env)]),
-    );
     injectDeepLinksAndroid(androidAppModuleDir(projectDir), deepLinks);
     injectDeepLinksIos(iosInfoPlistPathVar, iosConfigDir(projectDir), deepLinks);
+    injectEntitlementsIos(iosInfoPlistPathVar, iosConfigDir(projectDir), iosEntitlements);
 
     const kotlin = generateRegistryKotlin(androidPlugins, namespace, extraction);
     mkdirSync(dirname(outFile), { recursive: true });
     writeFileSync(outFile, kotlin + "\n", "utf-8");
 
-    const swift = generateRegistrySwift(iosPlugins, iosExtraction);
+    const swift = generateRegistrySwift(iosPlugins, iosExtraction, backgroundTasks.tasks);
     mkdirSync(dirname(iosOutFile), { recursive: true });
     writeFileSync(iosOutFile, swift + "\n", "utf-8");
 
     writeLockfile(projectDir, plugins);
+    writeCapabilityLock(projectDir, capabilities.current);
     writeSyncMarker(projectDir);
 
     return {
@@ -420,6 +699,19 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
       webAssetsDir,
       environments: Object.keys(config.environments),
       deepLinks,
+      iosEntitlements,
+      androidApplicationExtras,
+      iosInfoPlistKeys,
+      pluginResources: {
+        android: androidPlugins.filter((p) => hasPluginResources(p.packageDir, "android")).map((p) => p.manifest.name),
+        ios: iosPluginsWithResources,
+      },
+      privacyManifestSources,
+      mavenRepositories,
+      binaries: { android: aarPaths, ios: xcframeworks.map((t) => t.name) },
+      appHooks,
+      newCapabilities: capabilities.added,
+      capabilityLockCreated: capabilities.created,
       iosOutFile,
       iosPluginSourceDir: iosPluginSourceDirPath,
       iosPluginsWithNativeSource,
@@ -450,6 +742,11 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
           iosSharedXcconfigPath(projectDir),
           iosPbxprojPath,
           resDir,
+          androidPluginResourcesDir,
+          iosPrivacyManifestPath,
+          join(androidAppModuleDir(projectDir), "libs", "plugins"),
+          join(androidProjectRootDir(projectDir), "settings.gradle.kts"),
+          join(dirname(iosNativeDependenciesPackagePathVar), "Binaries"),
           join(dirname(webAssetsDir), "wefter-messages.json"),
           join(iosAppDir(projectDir), "Resources"),
           join(androidProjectRootDir(projectDir), "build.gradle.kts"),

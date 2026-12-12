@@ -109,6 +109,8 @@ internal class BackNavigation(
     }
 
     private fun onBack(source: String, edge: String?) {
+        // Ask the page if it wants the back press, then start a timer, because pages hang and never answer
+        // like a shitty ex. Timeout hits, we go back ourselves.
         if (!listening) {
             defaultBack()
             return

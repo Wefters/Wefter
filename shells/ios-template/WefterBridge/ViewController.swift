@@ -121,6 +121,8 @@ final class ViewController: UIViewController {
     }
 
     private static func removeTopInset(_ webView: WKWebView) {
+        // UIKit adds insets nobody asked for, then iOS 26 adds edge effects nobody asked for either.
+        // Zero all of it. Every. Damn. One.
         let scrollView = webView.scrollView
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.contentInset = .zero

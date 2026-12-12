@@ -1,11 +1,16 @@
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 import { PluginManifestSchema, type PluginManifest } from "./schema/plugin-schema.js";
+import { findUnknownManifestKeys, type UnknownManifestKey } from "./unknown-manifest-keys.js";
 
-/** An installed plugin: its parsed `plugin.json` and the folder it lives in. */
+/**
+ * An installed plugin: its parsed `plugin.json` and the folder it lives in. `unknownKeys` lists the keys of
+ * its `plugin.json` that this version of Wefter doesn't know and ignores.
+ */
 export interface DiscoveredPlugin {
   manifest: PluginManifest;
   packageDir: string;
+  unknownKeys?: UnknownManifestKey[];
 }
 
 /**
@@ -28,7 +33,8 @@ export function scanPlugins(nodeModulesDir: string, packageNames: string[]): Dis
     if (!result.success) {
       throw new Error(`Invalid plugin.json in ${pkgName}: ${result.error.message}`);
     }
-    discovered.push({ manifest: result.data, packageDir });
+    const unknownKeys = findUnknownManifestKeys(raw);
+    discovered.push({ manifest: result.data, packageDir, ...(unknownKeys.length > 0 ? { unknownKeys } : {}) });
   }
 
   return discovered;
