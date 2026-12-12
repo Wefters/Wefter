@@ -24,6 +24,8 @@
 Wefter packages your web application into a native shell and provides typed access to device hardware through a lean bridge between JavaScript and native code (Kotlin on Android, Swift on iOS). You do not need bundled runtime servers or custom rendering engines. You can write your interface in Vue, React, Angular, Svelte, or plain JavaScript.
 
 ```bash
+npm install -g @wefterjs/cli         # the `wefter` command, available everywhere
+wefter init                          # wrap your existing web project
 wefter add @yourorg/scanner-plugin   # look up on registry and declare in config
 pnpm add @yourorg/scanner-plugin     # install with your package manager
 wefter run android --watch           # build, install, launch, and live-reload

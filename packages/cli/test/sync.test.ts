@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { sync } from "../src/commands/sync.js";
 import { eject } from "../src/commands/eject.js";
+import { wefterRangeFor } from "../src/commands/create-plugin.js";
+import { CLI_VERSION } from "../src/internal/version.js";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__");
 const brokenProjectFixtureDir = join(fixturesDir, "broken-project");
@@ -618,7 +620,7 @@ describe("sync: plugin compatibility", () => {
   }
 
   it("warns once about plugins without a wefter range, and passes plugins whose range includes the CLI", async () => {
-    editPluginJson("ping-test", { wefter: ">=1.0 <2" });
+    editPluginJson("ping-test", { wefter: wefterRangeFor(CLI_VERSION) });
 
     const result = await sync(projectDir);
 
