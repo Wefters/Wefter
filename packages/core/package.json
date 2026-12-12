@@ -1,6 +1,6 @@
 {
   "name": "@wefterjs/core",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -9,6 +9,7 @@
     "./dist/index.js",
     "./dist/internal/native-bridge.js",
     "./dist/internal/deep-links.js",
+    "./dist/internal/safe-area-vars.js",
     "./dist/internal/devtools/*.js"
   ],
   "publishConfig": {
