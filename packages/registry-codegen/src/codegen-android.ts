@@ -60,6 +60,33 @@ export function classNameFor(pluginName: string): string {
   return `${pascal}Plugin`;
 }
 
+/**
+ * Kotlin source for what `BackgroundBridge` needs to call plugins with no screen: each plugin's
+ * `backgroundMethods`, and a function creating the plugin with the application context.
+ */
+function generateBackgroundSection(plugins: DiscoveredPlugin[], extraction: Map<string, PluginExtraction>): string {
+  const background = plugins.filter(
+    (p) => (p.manifest.backgroundMethods ?? []).length > 0 && extraction.has(p.manifest.name),
+  );
+  const methods = background.map((p) => {
+    const names = p.manifest.backgroundMethods.map((m) => `"${m}"`).join(", ");
+    return `        "${p.manifest.name}" to setOf(${names}),`;
+  });
+  const cases = background.map((p) => {
+    const className = classNameFor(p.manifest.name);
+    return `            "${p.manifest.name}" -> ${className}Dispatch(${className}(context, dispatcher))`;
+  });
+  const suppress = cases.length === 0 ? `    @Suppress("UNUSED_PARAMETER")\n` : "";
+  return `    /** The plugin methods that work with no screen ("backgroundMethods" in plugin.json), by plugin. */
+    val backgroundMethods: Map<String, Set<String>> = mapOf(${methods.length === 0 ? "" : `\n${methods.join("\n")}\n    `})
+
+    /** Creates a plugin for calls made with no screen, or \`null\` when it has no background methods. */
+${suppress}    fun createBackgroundModule(name: String, context: Context, dispatcher: BridgeDispatcher): NativeModule? =
+        when (name) {
+${[...cases, `            else -> null`].join("\n")}
+        }`;
+}
+
 /** Lower-cases the first character, for variable names. */
 function lowerFirst(s: string): string {
   return s.charAt(0).toLowerCase() + s.slice(1);
@@ -144,6 +171,8 @@ ${registrationLines.join("\n")}
     }
 
 ${generateAppHookFunctions(plugins, extraction)}
+
+${generateBackgroundSection(plugins, extraction)}
 
     /** Runs one plugin's app lifecycle hook; an exception it throws is logged with the plugin's name. */
     @Suppress("unused")

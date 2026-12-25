@@ -454,6 +454,12 @@ export function migrateLegacyConfig(raw: unknown): unknown {
 }
 
 /**
+ * Background work (`@wefterjs/background`): `entry` is the script with the app's background tasks, relative
+ * to the project, such as `src/background.ts`. Sync bundles it on its own, apart from the web app.
+ */
+const BackgroundSchema = z.object({ entry: z.string().min(1) }).strict();
+
+/**
  * The orientations the app is shown in:
  *
  * - `portrait` (the default): portrait only on phones. Tablets rotate freely, as the App Store requires of
@@ -504,6 +510,7 @@ export function legacyConfigNotes(raw: unknown): string[] {
  * - `icon`, `launchBackground`, `splash`, `orientation`: app look and orientation.
  * - `deepLinks`: custom URL schemes and verified web domains the app opens for.
  * - `keyboard`: keyboard behaviour in the web view.
+ * - `background`: the script that runs background tasks.
  * - `profile`, `systemBars`, `gestures`, `audio`, `text`: the kind of app, and the system bars, gestures,
  *   sound and text size it starts with.
  * - `permissions`: camera, microphone and location used by the web app itself, with the iOS messages.
@@ -547,6 +554,8 @@ export const WefterConfigSchema = z.preprocess(
     deepLinks: DeepLinksSchema.optional(),
 
     keyboard: KeyboardSchema.optional(),
+
+    background: BackgroundSchema.optional(),
 
     profile: ProfileSchema.optional(),
     systemBars: SystemBarsSchema.optional(),

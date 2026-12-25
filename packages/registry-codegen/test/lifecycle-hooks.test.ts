@@ -222,7 +222,10 @@ describe("registry code", () => {
   it("writes empty lists without plugins", () => {
     const swift = generateRegistrySwift([]);
     expect(swift).toContain("static let pluginTypes: [(name: String, type: WefterPlugin.Type)] = []");
-    expect(swift).toContain("WefterPlugin.Type)] = []\n}");
+    expect(swift).toContain(
+      "static let backgroundTasks: [(identifier: String, plugin: String, type: WefterPlugin.Type)] = []",
+    );
+    expect(swift).toContain("static let backgroundMethods: [String: Set<String>] = [:]");
   });
 });
 

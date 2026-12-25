@@ -247,7 +247,7 @@ export const BackgroundTaskIdSchema = z.string().regex(/^[A-Za-z0-9-]+(\.[A-Za-z
  * The newest `plugin.json` format this version of Wefter understands. Raise it in the release that adds
  * fields an older CLI would silently ignore, so plugins using them can say they need the newer CLI.
  */
-export const LATEST_MANIFEST_VERSION = 5;
+export const LATEST_MANIFEST_VERSION = 6;
 
 /**
  * A prebuilt library file inside the plugin package (`.aar` on Android, `.xcframework` on iOS): its path
@@ -320,6 +320,8 @@ export type Platform = z.infer<typeof PlatformSchema>;
  * Files in `resources/android/` and `resources/ios/` are found by folder, not declared here; they need
  * `manifestVersion` 3 too.
  * - `methods`, `hooks`, `events`: what the plugin exposes; checked against its native source.
+ * - `backgroundMethods`: those of `methods` that work with no screen, so background jobs may call them while
+ *   the app is closed. Needs `manifestVersion` 6.
  */
 export const PluginManifestSchema = z.object({
   name: z.string().min(1),
@@ -391,6 +393,7 @@ export const PluginManifestSchema = z.object({
     })
     .default({ entitlements: {}, infoPlist: {}, backgroundTasks: [] }),
   methods: z.array(z.string()).default([]),
+  backgroundMethods: z.array(z.string()).default([]),
   hooks: z.array(z.string()).default([]),
   events: z.array(z.string()).default([]),
 });

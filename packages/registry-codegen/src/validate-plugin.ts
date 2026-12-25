@@ -126,6 +126,25 @@ function validatePlatformExtras(
   return issues;
 }
 
+/**
+ * Reports `backgroundMethods` that can't be called: names missing from `methods`, or an Android class that
+ * doesn't extend `WefterPlugin`, which the shell can't create without a screen.
+ */
+function validateBackgroundMethods(manifest: PluginManifest, hasAndroid: boolean, androidSource: string): string[] {
+  const background = manifest.backgroundMethods ?? [];
+  if (background.length === 0) return [];
+  const issues = background
+    .filter((method) => !manifest.methods.includes(method))
+    .map((method) => `plugin.json lists "${method}" in "backgroundMethods" but not in "methods".`);
+  const className = classNameFor(manifest.name);
+  if (hasAndroid && !extendsWefterPlugin(androidSource, className)) {
+    issues.push(
+      `plugin.json declares "backgroundMethods", so ${className} must extend WefterPlugin(context, dispatcher) in android/.`,
+    );
+  }
+  return issues;
+}
+
 /** `dataSync` → `DATA_SYNC`, as in the `FOREGROUND_SERVICE_DATA_SYNC` permission. */
 function toConstantCase(value: string): string {
   return value.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
@@ -404,6 +423,7 @@ export function validatePluginDirectory(pluginDir: string): PluginValidationResu
     ...validateBinaryPlatforms(manifest, hasAndroid, hasIos),
     ...binaryIssues({ manifest, packageDir: pluginDir }),
     ...(hasAndroid ? androidAppHookIssues(androidSource) : []),
+    ...validateBackgroundMethods(manifest, hasAndroid, androidSource),
   ];
   if (schemaLevelIssues.length > 0) return { valid: false, issues: schemaLevelIssues };
 

@@ -86,6 +86,17 @@ export function generateRegistrySwift(
   const taskLines = backgroundTasks
     .filter((t) => registeredNames.has(t.plugin))
     .map((t) => `        ("${t.identifier}", "${t.plugin}", ${classNameFor(t.plugin)}.self),`);
+  const background = registered.filter((p) => (p.manifest.backgroundMethods ?? []).length > 0);
+  const backgroundLines = background.map(
+    (p) => `        "${p.manifest.name}": [${p.manifest.backgroundMethods.map((m) => `"${m}"`).join(", ")}],`,
+  );
+  const backgroundCases = background.map((p) => {
+    const className = classNameFor(p.manifest.name);
+    return (
+      `        case "${p.manifest.name}":\n            return ${className}Dispatch(\n` +
+      `                plugin: ${className}(dispatcher: dispatcher, viewController: nil))`
+    );
+  });
   const list = (lines: string[]) => (lines.length === 0 ? "[]" : `[\n${lines.join("\n")}\n    ]`);
 
   return `
@@ -105,6 +116,16 @@ ${registrationLines.join("\n")}
 
     /// The \`BGTaskScheduler\` identifiers plugins declare in \`ios.backgroundTasks\`, with the class handling each.
     static let backgroundTasks: [(identifier: String, plugin: String, type: WefterPlugin.Type)] = ${list(taskLines)}
+
+    /// The plugin methods that work with no screen ("backgroundMethods" in plugin.json), by plugin.
+    static let backgroundMethods: [String: Set<String>] = ${backgroundLines.length === 0 ? "[:]" : list(backgroundLines)}
+
+    /// Creates a plugin for calls made with no screen, or \`nil\` when it has no background methods.
+    static func createBackgroundModule(_ name: String, dispatcher: BridgeDispatcher) -> NativeModule? {
+        switch name {
+${[...backgroundCases, `        default:\n            return nil`].join("\n")}
+        }
+    }
 }
 `.trim();
 }

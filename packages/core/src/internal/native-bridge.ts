@@ -6,7 +6,8 @@
  * call id, and pushes events with `window.__wefterNative.emit`.
  */
 
-import { WefterBridgeError } from "./errors.js";
+import { WefterBridgeError, type WefterErrorCode } from "./errors.js";
+import { getBackgroundHost } from "./background-host.js";
 import { tapBridgeCall, tapBridgeSettle, statusFromError } from "./devtools/bridge-tap.js";
 
 /** Settles the promise of a call that is waiting for native code. */
@@ -110,8 +111,9 @@ if (typeof window !== "undefined") {
   };
 }
 
-/** Whether the page is running inside a Wefter native shell. */
+/** Whether the code is running inside a Wefter native shell, in a page or a background script. */
 export function isNativeBridgeAvailable(): boolean {
+  if (getBackgroundHost()) return true;
   return typeof window !== "undefined" && (!!window.AndroidBridge || !!window.webkit?.messageHandlers?.WefterBridge);
 }
 
@@ -196,7 +198,23 @@ export function invokeNative<T = unknown>(
       },
     });
 
-    if (window.AndroidBridge) {
+    const background = getBackgroundHost();
+    if (background) {
+      background
+        .invoke(plugin, method, payload)
+        .then(
+          (value) => pending.get(callId)?.resolve(value),
+          (error: { code?: WefterErrorCode; message?: string } | undefined) =>
+            pending
+              .get(callId)
+              ?.reject(new WefterBridgeError(error?.code ?? "UNKNOWN", error?.message ?? String(error))),
+        )
+        .finally(() => pending.delete(callId));
+    } else if (typeof window === "undefined") {
+      pending.delete(callId);
+      cleanup();
+      reject(new WefterBridgeError("NO_BRIDGE", "No native bridge available"));
+    } else if (window.AndroidBridge) {
       window.AndroidBridge.invoke(callId, plugin, method, JSON.stringify(payload));
     } else if (window.webkit?.messageHandlers?.WefterBridge) {
       window.webkit.messageHandlers.WefterBridge.postMessage({ callId, plugin, method, payload });
@@ -234,7 +252,7 @@ export function registerHook(hookName: string, callback: (data: unknown) => void
  * not hold events.
  */
 function takeHeldEvents(hookName: string): void {
-  if (hookName.startsWith("__") || !isNativeBridgeAvailable()) return;
+  if (hookName.startsWith("__") || getBackgroundHost() || !isNativeBridgeAvailable()) return;
   invokeNative<{ events?: unknown[] }>("__system", "takeEvents", { name: hookName }).then(
     (result) => {
       for (const event of result?.events ?? []) hooks.get(hookName)?.forEach((cb) => cb(event));

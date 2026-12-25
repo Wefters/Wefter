@@ -20,6 +20,7 @@ describe("scanPlugins", () => {
       android: { manifestEntries: [], metaData: [], queries: { packages: [], intents: [] } },
       ios: { entitlements: {}, infoPlist: {}, backgroundTasks: [] },
       methods: [],
+      backgroundMethods: [],
       hooks: [],
       events: [],
     });
@@ -39,6 +40,7 @@ describe("scanPlugins", () => {
       android: { manifestEntries: [], metaData: [], queries: { packages: [], intents: [] } },
       ios: { entitlements: {}, infoPlist: {}, backgroundTasks: [] },
       methods: ["scan", "cancel"],
+      backgroundMethods: [],
       hooks: ["onActivityResult"],
       events: ["result", "error"],
     });

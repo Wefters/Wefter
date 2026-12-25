@@ -42,6 +42,7 @@
     "chalk": "^6.0.0",
     "commander": "^15.0.0",
     "dotenv": "^17.4.2",
+    "esbuild": "^0.28.2",
     "semver": "^7.8.5",
     "sharp": "^0.35.4",
     "zod": "^4.5.4"
@@ -50,7 +51,6 @@
     "@types/node": "^26.5.0",
     "@types/semver": "^7.8.0",
     "@wefterjs/registry-codegen": "workspace:*",
-    "esbuild": "^0.28.2",
     "tsx": "^4.23.13",
     "typescript": "~6.0.3",
     "vitest": "^5.0.0"

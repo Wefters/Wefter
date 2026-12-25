@@ -74,6 +74,7 @@ export function featuresNeedingManifestVersion(
     features.push({ feature: "nativeDependencies.ios.xcframeworks", version: 4 });
   }
   if ((manifest.ios?.backgroundTasks ?? []).length > 0) features.push({ feature: "ios.backgroundTasks", version: 5 });
+  if ((manifest.backgroundMethods ?? []).length > 0) features.push({ feature: "backgroundMethods", version: 6 });
   if (packageDir !== undefined) {
     for (const platform of ALL_PLATFORMS) {
       if (hasPluginResources(packageDir, platform)) features.push({ feature: `resources/${platform}/`, version: 3 });

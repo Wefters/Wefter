@@ -26,6 +26,16 @@ object GeneratedRegistry {
     fun onConfigurationChanged(app: Application, newConfig: Configuration) {
     }
 
+    /** The plugin methods that work with no screen ("backgroundMethods" in plugin.json), by plugin. */
+    val backgroundMethods: Map<String, Set<String>> = mapOf()
+
+    /** Creates a plugin for calls made with no screen, or `null` when it has no background methods. */
+    @Suppress("UNUSED_PARAMETER")
+    fun createBackgroundModule(name: String, context: Context, dispatcher: BridgeDispatcher): NativeModule? =
+        when (name) {
+            else -> null
+        }
+
     /** Runs one plugin's app lifecycle hook; an exception it throws is logged with the plugin's name. */
     @Suppress("unused")
     private inline fun runPluginHook(plugin: String, hook: String, block: () -> Unit) {

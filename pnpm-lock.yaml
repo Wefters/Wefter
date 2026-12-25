@@ -151,6 +151,9 @@ importers:
       dotenv:
         specifier: ^17.4.2
         version: 17.4.2
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       semver:
         specifier: ^7.8.5
         version: 7.8.5
@@ -170,9 +173,6 @@ importers:
       '@wefterjs/registry-codegen':
         specifier: workspace:*
         version: link:../registry-codegen
-      esbuild:
-        specifier: ^0.28.2
-        version: 0.28.2
       tsx:
         specifier: ^4.23.13
         version: 4.23.13

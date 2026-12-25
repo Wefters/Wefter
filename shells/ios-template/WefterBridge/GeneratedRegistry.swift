@@ -14,4 +14,15 @@ enum GeneratedRegistry {
 
     /// The `BGTaskScheduler` identifiers plugins declare in `ios.backgroundTasks`, with the class handling each.
     static let backgroundTasks: [(identifier: String, plugin: String, type: WefterPlugin.Type)] = []
+
+    /// The plugin methods that work with no screen ("backgroundMethods" in plugin.json), by plugin.
+    static let backgroundMethods: [String: Set<String>] = [:]
+
+    /// Creates a plugin for calls made with no screen, or `nil` when it has no background methods.
+    static func createBackgroundModule(_ name: String, dispatcher: BridgeDispatcher) -> NativeModule? {
+        switch name {
+        default:
+            return nil
+        }
+    }
 }

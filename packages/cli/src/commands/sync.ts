@@ -4,7 +4,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   auditPluginPermissions,
   checkPluginCompatibility,
@@ -153,6 +153,8 @@ import {
   resolveGradlePlugins,
 } from "../native/native-files.js";
 import { shellMessagesDir } from "../native/shell-template.js";
+import { BACKGROUND_BUNDLE_FILE, bundleBackgroundScript } from "../native/background-bundle.js";
+
 /** Everything a sync added or changed, for the summary. */
 export interface SyncResult {
   plugins: string[];
@@ -385,6 +387,22 @@ function ejectedAppHookWarnings(manifestPath: string, iosAppDirPath: string, hoo
 }
 
 /**
+ * Warnings for an ejected project made before `BackgroundBridge`, which background jobs call plugins
+ * through: the background plugin doesn't compile without it.
+ */
+function ejectedBackgroundWarnings(androidDir: string, iosDir: string, plugins: DiscoveredPlugin[]): string[] {
+  if (!plugins.some((p) => p.manifest.name === "background")) return [];
+  const missing = [join(androidDir, "BackgroundBridge.kt"), join(iosDir, "BackgroundBridge.swift")]
+    .filter((file) => !existsSync(file))
+    .map((file) => basename(file));
+  if (missing.length === 0) return [];
+  return [
+    `"background" needs ${missing.join(" and ")}, which this ejected project doesn't have. Copy ` +
+      `${missing.length === 1 ? "it" : "them"} from the templates (add the Swift file to the Xcode project).`,
+  ];
+}
+
+/**
  * Syncs the native projects.
  *
  * 1. Loads and validates the declared plugins, checks they work with this CLI and with each other (format
@@ -397,7 +415,7 @@ function ejectedAppHookWarnings(manifestPath: string, iosAppDirPath: string, hoo
  *    meta-data, queries, Info.plist keys, privacy manifests and ProGuard rules.
  * 5. Applies environments (adding native setups for ones beyond development and production), icons, splash, launch background, version, export compliance, orientation,
  *    deep link schemes and iOS entitlements (Universal Links, plugins' and the app's overrides).
- * 6. Generates the plugin registries and writes the lockfile and sync marker.
+ * 6. Bundles the background script, generates the plugin registries and writes the lockfile and sync marker.
  *
  * The `wefter:sync` hooks run before and after. In an ejected project the changed files are restored if
  * anything fails.
@@ -644,6 +662,13 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
     injectLocalizationAndroid(resDir, manifestPath, messages);
     injectLocalizationIos(iosInfoPlistPathVar, iosResourcesDir, messages);
 
+    const backgroundWarnings = await bundleBackgroundScript(
+      projectDir,
+      config,
+      plugins.map((p) => p.manifest.name),
+      [join(dirname(webAssetsDir), BACKGROUND_BUNDLE_FILE), join(iosResourcesDir, BACKGROUND_BUNDLE_FILE)],
+    );
+
     copyNativeFilesAndroid(projectDir, config, androidAppModuleDir(projectDir));
     copyNativeFilesIos(projectDir, config, iosResourcesDir);
     const gradlePlugins = resolveGradlePlugins(androidPlugins);
@@ -660,6 +685,7 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
         plugins.map((p) => p.manifest.name),
       ),
       ...messages.warnings,
+      ...backgroundWarnings,
       ...gradlePlugins.conflicts.map((c) => `Gradle plugin version conflict: ${c}`),
       ...entitlementApprovalWarnings(iosEntitlements),
       ...backgroundTasks.skipped.map(
@@ -668,6 +694,7 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
           `"ios.infoPlist" leaves it out of BGTaskSchedulerPermittedIdentifiers.`,
       ),
       ...(ejected ? ejectedAppHookWarnings(manifestPath, iosAppDir(projectDir), appHooks) : []),
+      ...(ejected ? ejectedBackgroundWarnings(dirname(outFile), iosAppDir(projectDir), plugins) : []),
     ];
 
     injectDeepLinksAndroid(androidAppModuleDir(projectDir), deepLinks);
@@ -748,6 +775,7 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
           join(androidProjectRootDir(projectDir), "settings.gradle.kts"),
           join(dirname(iosNativeDependenciesPackagePathVar), "Binaries"),
           join(dirname(webAssetsDir), "wefter-messages.json"),
+          join(dirname(webAssetsDir), BACKGROUND_BUNDLE_FILE),
           join(iosAppDir(projectDir), "Resources"),
           join(androidProjectRootDir(projectDir), "build.gradle.kts"),
           ...Object.keys(config.environments).flatMap((env) => [
