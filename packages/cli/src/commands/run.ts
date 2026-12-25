@@ -20,6 +20,7 @@ import {
   resolvePhysicalIosDevice,
   restartIosDeviceApp,
 } from "../native/ios-device.js";
+import { withoutDevServerAndroid, withoutDevServerIos } from "../native/without-dev-server.js";
 import { checkInfoPlistPermissionKeys } from "../native/check-info-plist-permissions.js";
 import {
   androidNamespace,
@@ -176,9 +177,11 @@ export async function run(projectDir: string, options: RunOptions): Promise<RunS
     }
 
     const buildInstallLaunch = async () => {
-      const { apkPath } = await step(`Building Android app (${options.env})`, (s) =>
-        buildAndroid(projectDir, config, options.env, false, { onProgress: s.detail }),
-      );
+      const { apkPath } = await step(`Building Android app (${options.env})`, (s) => {
+        const build = () => buildAndroid(projectDir, config, options.env, false, { onProgress: s.detail });
+        // An earlier `--watch` run leaves its address in the project; without `--watch` the app must not use it.
+        return options.watch ? build() : withoutDevServerAndroid(androidBuildGradlePath(projectDir), build);
+      });
       await step(`Installing on ${targetName}`, () => installAndroidApp(target, apkPath!));
       await step("Launching app", () => launchAndroidApp(target));
     };
@@ -258,12 +261,18 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
 
     const bundleId = iosBundleId(config, options.env);
 
+    /** Builds the app; without `--watch`, ignoring the address an earlier `--watch` run left in the project. */
+    const buildForRun = (target: Parameters<typeof buildIos>[4]) => {
+      const build = () => buildIos(projectDir, config, options.env, false, target);
+      return options.watch ? build() : withoutDevServerIos(iosBuildConfigPath(projectDir), build);
+    };
+
     if (options.device) {
       const physicalDevice = await resolvePhysicalIosDevice(options.device);
 
       const buildInstallLaunch = async () => {
         const { appPath } = await step(`Building iOS app (${options.env})`, (s) =>
-          buildIos(projectDir, config, options.env, false, { device: physicalDevice.udid, onProgress: s.detail }),
+          buildForRun({ device: physicalDevice.udid, onProgress: s.detail }),
         );
         await step(`Installing on ${physicalDevice.name}`, () => installIosDeviceApp(appPath, physicalDevice.id));
         await step("Launching app", () => launchIosDeviceApp(bundleId, physicalDevice.id));
@@ -295,7 +304,7 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
 
     const buildInstallLaunch = async () => {
       const { appPath } = await step(`Building iOS app (${options.env})`, (s) =>
-        buildIos(projectDir, config, options.env, false, { simulator: simulator.udid, onProgress: s.detail }),
+        buildForRun({ simulator: simulator.udid, onProgress: s.detail }),
       );
       await step(`Installing on ${simulator.name}`, () => installIosApp(appPath, simulator.udid));
       await step("Launching app", () => launchIosApp(bundleId, simulator.udid));

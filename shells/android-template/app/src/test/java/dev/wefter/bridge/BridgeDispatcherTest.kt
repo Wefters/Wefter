@@ -193,4 +193,33 @@ class BridgeDispatcherTest {
         assertEquals(listOf("biometric.authenticate"), grants["https://pay.example.com"])
         assertTrue(BridgeAccess.parseGrants("").isEmpty())
     }
+
+    @Test
+    fun `after close, new calls do not reach the module`() {
+        registerEcho("device")
+        dispatcher.close()
+
+        call(APP, "device", "getInfo")
+
+        assertTrue(replies.isEmpty())
+    }
+
+    @Test
+    fun `after close, a call that finishes late sends no reply`() {
+        var finish: ((Result<Any>) -> Unit)? = null
+        dispatcher.register(
+                "device",
+                object : NativeModule {
+                    override fun invoke(method: String, payload: JSONObject, callback: (Result<Any>) -> Unit) {
+                        finish = callback
+                    }
+                }
+        )
+        call(APP, "device", "getInfo")
+
+        dispatcher.close()
+        finish!!(Result.success(JSONObject()))
+
+        assertTrue(replies.isEmpty())
+    }
 }

@@ -259,12 +259,22 @@ class MainActivity : AppCompatActivity() {
         return webView.restoreState(savedInstanceState)?.let { it.size > 0 } ?: false
     }
 
-    /** Stops telling this activity's web view about new links and events, and tells the plugins. */
+    /**
+     * Stops telling this activity's web view about new links and events, tells the plugins, and destroys the web
+     * views. Android does not do the last part: the page would keep running without a screen, next to the one
+     * a reopened app loads, and still call plugins.
+     */
     override fun onDestroy() {
         DeepLinkInbox.setListener(null)
         EventInbox.setListener(null)
         if (::webWindows.isInitialized) webWindows.closeAll()
         plugins.forEach { it.onDestroy() }
+        handler.removeCallbacksAndMessages(null)
+        if (::dispatcher.isInitialized) dispatcher.close()
+        root.removeAllViews()
+        splashOverlay?.destroy()
+        splashOverlay = null
+        if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
     }
 

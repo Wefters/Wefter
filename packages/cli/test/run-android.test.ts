@@ -34,6 +34,11 @@ vi.mock("../src/devserver/vite-launcher.js", () => ({
 
 const injectDevServerUrlMock = vi.fn();
 const injectNetworkSecurityExceptionMock = vi.fn();
+// Covered in run-after-watch.test.ts; these projects have no native files to change.
+vi.mock("../src/native/without-dev-server.js", () => ({
+  withoutDevServerAndroid: (_path: string, build: () => unknown) => build(),
+  withoutDevServerIos: (_path: string, build: () => unknown) => build(),
+}));
 vi.mock("../src/native/inject-dev-server.js", () => ({
   injectDevServerUrl: (...args: unknown[]) => injectDevServerUrlMock(...args),
   injectNetworkSecurityException: (...args: unknown[]) => injectNetworkSecurityExceptionMock(...args),
