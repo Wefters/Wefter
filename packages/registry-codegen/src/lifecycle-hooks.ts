@@ -22,8 +22,12 @@ export const IOS_APP_HOOKS = [
   "didReceiveRemoteNotification",
   "performBackgroundTask",
   "handleEventsForBackgroundURLSession",
+  "didReceiveNotificationResponse",
 ] as const;
 export type IosAppHook = (typeof IOS_APP_HOOKS)[number];
+
+/** The `plugin.json` format each hook came with: 5, unless listed here. */
+export const HOOK_MANIFEST_VERSIONS: Readonly<Record<string, number>> = { didReceiveNotificationResponse: 6 };
 
 /** The hooks that run code when the app launches, for `wefter audit`. */
 export const LAUNCH_HOOKS: ReadonlySet<string> = new Set(["onApplicationCreate", "appDidFinishLaunching"]);

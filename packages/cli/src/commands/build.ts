@@ -581,6 +581,7 @@ async function buildIosPlatform(context: BuildContext): Promise<PlatformBuildRes
         archiveIos(projectDir, env, {
           signing,
           unsigned: options.unsigned,
+          distribution: exportMethod !== "debugging",
           version: appVersion,
           clean: options.clean,
           archiveName: baseName,

@@ -707,12 +707,12 @@ describe("sync: iOS entitlements and Android components from plugins", () => {
     const result = await sync(projectDir);
 
     expect(result.iosEntitlements).toEqual({
-      development: { "aps-environment": "development" },
-      production: { "aps-environment": "development" },
+      development: { "aps-environment": "$(WEFTER_PUSH_ENVIRONMENT)" },
+      production: { "aps-environment": "$(WEFTER_PUSH_ENVIRONMENT)" },
     });
     for (const env of ["development", "production"]) {
       expect(readFileSync(join(iosApp(), `Entitlements-${env}.entitlements`), "utf-8")).toContain(
-        "<key>aps-environment</key>\n\t<string>development</string>",
+        "<key>aps-environment</key>\n\t<string>$(WEFTER_PUSH_ENVIRONMENT)</string>",
       );
       expect(readFileSync(join(iosConfig(), `Environment-${env}.xcconfig`), "utf-8")).toContain(
         `CODE_SIGN_ENTITLEMENTS = WefterBridge/Entitlements-${env}.entitlements`,
@@ -729,7 +729,7 @@ describe("sync: iOS entitlements and Android components from plugins", () => {
 
     const result = await sync(projectDir);
 
-    expect(result.iosEntitlements.development).toEqual({ "aps-environment": "development" });
+    expect(result.iosEntitlements.development).toEqual({ "aps-environment": "$(WEFTER_PUSH_ENVIRONMENT)" });
     expect(result.iosEntitlements.production).toEqual({ "aps-environment": "production" });
   });
 

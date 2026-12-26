@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { iosProjectRootDir, iosXcodeProjectPath } from "../config/project-paths.js";
-import { appStoreConnectAuthArgs, iosSigningBuildSettings, signingSettingsFor } from "./signing-ios.js";
+import {
+  appStoreConnectAuthArgs,
+  iosSigningBuildSettings,
+  pushEnvironmentSettings,
+  signingSettingsFor,
+} from "./signing-ios.js";
 import type { ResolvedIosSigning } from "../config/signing-config.js";
 import { versionBuildSettings } from "./inject-version.js";
 import type { WefterConfig } from "../config/wefter-config-schema.js";
@@ -133,11 +138,13 @@ function statSizeOf(filePath: string): number {
  *
  * - `signing`: the resolved signing settings; `null` with `unsigned`.
  * - `unsigned`: archive without signing, for signing later.
+ * - `distribution`: the archive is for the App Store, TestFlight, ad hoc or enterprise use, not debugging.
  * - `archiveName`: file name of the archive, without `.xcarchive`.
  */
 export interface IosArchiveOptions {
   signing: ResolvedIosSigning | null;
   unsigned?: boolean;
+  distribution?: boolean;
   version?: { version: string; buildNumber: number };
   clean?: boolean;
   archiveName: string;
@@ -174,7 +181,7 @@ export async function archiveIos(
   const signingArgs = options.unsigned
     ? UNSIGNED_BUILD_SETTINGS
     : options.signing
-      ? signingSettingsFor(options.signing)
+      ? [...signingSettingsFor(options.signing), ...pushEnvironmentSettings(options.signing, options.distribution)]
       : [];
 
   const args = [

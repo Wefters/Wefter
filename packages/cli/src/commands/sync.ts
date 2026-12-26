@@ -91,6 +91,7 @@ import { injectNamespace, weaveAndroidNamespace } from "../native/namespace.js";
 import { injectEnvironmentConfigIos } from "../native/inject-environment-ios.js";
 import { injectSplashConfigIos } from "../native/inject-splash-config-ios.js";
 import { generateAndroidIcons } from "../native/icon-generator.js";
+import { generateNotificationIcon, notificationPermissions } from "../native/notification-icon.js";
 import { generateIosIcons } from "../native/icon-generator-ios.js";
 import { generateSplash } from "../native/splash-generator.js";
 import { resolveSplash, SPLASH_DEFAULTS } from "../native/resolve-splash.js";
@@ -115,7 +116,7 @@ import {
   iosEntitlementsPath,
 } from "../native/inject-deep-links.js";
 import { resolveDeepLinks, type ResolvedDeepLinks } from "../config/deep-links.js";
-import { deepLinkEntitlements, injectEntitlementsIos } from "../native/inject-entitlements.js";
+import { deepLinkEntitlements, injectEntitlementsIos, withPushEnvironment } from "../native/inject-entitlements.js";
 import { androidAppPermissions, iosAppUsageDescriptions } from "../config/app-permissions.js";
 import { shellTemplatePath, iosShellTemplatePath } from "../native/shell-template.js";
 import { resolveRegisteredPlugins, unresolvedRegisteredPlugins } from "../plugins/registry.js";
@@ -388,16 +389,19 @@ function ejectedAppHookWarnings(manifestPath: string, iosAppDirPath: string, hoo
 
 /**
  * Warnings for an ejected project made before `BackgroundBridge`, which background jobs call plugins
- * through: the background plugin doesn't compile without it.
+ * through: the plugins that use it don't compile without it.
  */
 function ejectedBackgroundWarnings(androidDir: string, iosDir: string, plugins: DiscoveredPlugin[]): string[] {
-  if (!plugins.some((p) => p.manifest.name === "background")) return [];
+  const users = plugins
+    .map((p) => p.manifest.name)
+    .filter((n) => ["background", "notifications", "push-notification"].includes(n));
+  if (users.length === 0) return [];
   const missing = [join(androidDir, "BackgroundBridge.kt"), join(iosDir, "BackgroundBridge.swift")]
     .filter((file) => !existsSync(file))
     .map((file) => basename(file));
   if (missing.length === 0) return [];
   return [
-    `"background" needs ${missing.join(" and ")}, which this ejected project doesn't have. Copy ` +
+    `${users.map((n) => `"${n}"`).join(", ")} ${users.length === 1 ? "needs" : "need"} ${missing.join(" and ")}, which this ejected project doesn't have. Copy ` +
       `${missing.length === 1 ? "it" : "them"} from the templates (add the Swift file to the Xcode project).`,
   ];
 }
@@ -529,10 +533,13 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
     const iosEntitlements: Record<string, IosEntitlements> = Object.fromEntries(
       Object.entries(config.environments).map(([env, values]) => [
         env,
-        mergeIosEntitlements(iosPlugins, deepLinkEntitlements(deepLinks[env].domains), {
-          ...config.ios?.entitlements,
-          ...values.ios?.entitlements,
-        }),
+        withPushEnvironment(
+          mergeIosEntitlements(iosPlugins, deepLinkEntitlements(deepLinks[env].domains), {
+            ...config.ios?.entitlements,
+            ...values.ios?.entitlements,
+          }),
+          { ...config.ios?.entitlements, ...values.ios?.entitlements },
+        ),
       ]),
     );
     checkNativeFiles(projectDir, config, plugins);
@@ -581,7 +588,10 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
     const nativeDependenciesPackage = generateNativeDependenciesPackage(iosPlugins, xcframeworks);
     writeFileSync(iosNativeDependenciesPackagePathVar, nativeDependenciesPackage + "\n", "utf-8");
 
-    const permissionsAdded = mergePermissions(androidPlugins, manifestPath, androidAppPermissions(config.permissions));
+    const permissionsAdded = mergePermissions(androidPlugins, manifestPath, [
+      ...androidAppPermissions(config.permissions),
+      ...notificationPermissions(config.notifications),
+    ]);
     const manifestEntriesAdded = mergeManifestEntries(androidPlugins, manifestPath, config.pluginConfig);
     const androidApplicationExtras = mergeApplicationExtras(
       androidPlugins,
@@ -615,6 +625,13 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
       await generateAndroidIcons(projectDir, config.icon, resDir);
       await generateIosIcons(projectDir, config.icon, iosAppIconSetDir);
     }
+
+    const notificationWarnings = await generateNotificationIcon(
+      projectDir,
+      config.notifications,
+      resDir,
+      androidPlugins.some((p) => p.manifest.name === "notifications"),
+    );
 
     const resolvedSplash = resolveSplash(config);
     generateSplash(projectDir, resolvedSplash, webAssetsDir);
@@ -686,6 +703,7 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
       ),
       ...messages.warnings,
       ...backgroundWarnings,
+      ...notificationWarnings,
       ...gradlePlugins.conflicts.map((c) => `Gradle plugin version conflict: ${c}`),
       ...entitlementApprovalWarnings(iosEntitlements),
       ...backgroundTasks.skipped.map(

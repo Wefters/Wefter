@@ -35,6 +35,7 @@ import { iconGenerate } from "./commands/icon.js";
 import { splashGenerate } from "./commands/splash.js";
 import { pluginChecksum, pluginValidate } from "./commands/plugin-validate.js";
 import { checkDeepLinkDomains, deepLinkFiles } from "./commands/deep-links.js";
+import { checkPushSetup } from "./doctor/push-checks.js";
 import { runAllChecks } from "./doctor/checks.js";
 import { runReleaseReadinessChecks } from "./doctor/release-readiness.js";
 import { allPassed, buildReportLines } from "./doctor/report.js";
@@ -109,12 +110,12 @@ program
 program
   .command("doctor")
   .description("Check that your environment is set up correctly for building Wefter apps")
-  .argument("[projectDir]", "project root directory (required for --release-readiness)", process.cwd())
+  .argument("[projectDir]", "project root directory, for the checks of the app itself", process.cwd())
   .option("--release-readiness", "also check whether this project is ready for a --release build", false)
   .action(async (projectDir: string, opts: { releaseReadiness: boolean }) => {
     logger.info("Running environment checks...");
 
-    const results = await runAllChecks();
+    const results = [...(await runAllChecks()), ...(await checkPushSetup(resolve(projectDir)))];
     for (const line of buildReportLines(results)) {
       logger.segmentColor(line);
     }

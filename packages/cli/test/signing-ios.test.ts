@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildIosSigningEnv, iosSigningBuildSettings } from "../src/native/signing-ios.js";
+import { buildIosSigningEnv, iosSigningBuildSettings, pushEnvironmentSettings } from "../src/native/signing-ios.js";
+import type { ResolvedIosSigning } from "../src/config/signing-config.js";
 import type { WefterConfig } from "../src/config/wefter-config-schema.js";
 
 const originalEnv = { ...process.env };
@@ -42,6 +43,16 @@ describe("buildIosSigningEnv", () => {
 
     process.env.WEFTER_IOS_SIGNING_IDENTITY = "Apple Distribution: Example Inc (ABCDE12345)";
     expect(buildIosSigningEnv(config).WEFTER_IOS_SIGNING_IDENTITY).toBe("Apple Distribution: Example Inc (ABCDE12345)");
+  });
+});
+
+describe("pushEnvironmentSettings", () => {
+  it("is production only for an archive signed with a distribution profile", () => {
+    const manual = { teamId: "ABCDE12345", provisioningProfile: "MyApp Distribution" } as ResolvedIosSigning;
+    const automatic = { teamId: "ABCDE12345" } as ResolvedIosSigning;
+    expect(pushEnvironmentSettings(manual, true)).toEqual(["WEFTER_PUSH_ENVIRONMENT=production"]);
+    expect(pushEnvironmentSettings(manual, false)).toEqual([]);
+    expect(pushEnvironmentSettings(automatic, true)).toEqual([]);
   });
 });
 

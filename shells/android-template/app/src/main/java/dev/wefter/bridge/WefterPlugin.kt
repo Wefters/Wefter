@@ -58,10 +58,11 @@ abstract class WefterPlugin(
      *
      * With [hold], the event waits in [EventInbox] until the page listens for [hookName], so it is not lost
      * when it happens before the page has loaded (a notification tap that launched the app). Without it,
-     * only listeners registered at that moment get it.
+     * only listeners registered at that moment get it. With [persist] as well, it is kept on disk and
+     * survives the app being ended, for up to a week. Code with no plugin instance uses [EventInbox.hold].
      */
-    protected fun emit(hookName: String, data: JSONObject, hold: Boolean = false) {
-        if (hold) EventInbox.hold(hookName, data) else dispatcher.emit(hookName, data)
+    protected fun emit(hookName: String, data: JSONObject, hold: Boolean = false, persist: Boolean = false) {
+        if (hold || persist) EventInbox.hold(hookName, data, persist) else dispatcher.emit(hookName, data)
     }
 
     /** The screen came to the front. */

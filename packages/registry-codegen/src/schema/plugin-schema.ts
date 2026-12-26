@@ -322,6 +322,8 @@ export type Platform = z.infer<typeof PlatformSchema>;
  * - `methods`, `hooks`, `events`: what the plugin exposes; checked against its native source.
  * - `backgroundMethods`: those of `methods` that work with no screen, so background jobs may call them while
  *   the app is closed. Needs `manifestVersion` 6.
+ * - `requires`: bridge names of other plugins this one can't work without; sync fails when the app lacks one.
+ *   Needs `manifestVersion` 6.
  */
 export const PluginManifestSchema = z.object({
   name: z.string().min(1),
@@ -394,6 +396,7 @@ export const PluginManifestSchema = z.object({
     .default({ entitlements: {}, infoPlist: {}, backgroundTasks: [] }),
   methods: z.array(z.string()).default([]),
   backgroundMethods: z.array(z.string()).default([]),
+  requires: z.array(z.string().min(1)).default([]),
   hooks: z.array(z.string()).default([]),
   events: z.array(z.string()).default([]),
 });

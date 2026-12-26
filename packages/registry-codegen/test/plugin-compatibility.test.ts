@@ -56,6 +56,21 @@ describe("manifestCompatibilityIssues", () => {
 });
 
 describe("checkPluginCompatibility", () => {
+  it("fails when a plugin another one requires is missing", () => {
+    const push = plugin({ name: "push", manifestVersion: 6, wefter: ">=1.0 <2", requires: ["notifications"] });
+    const { errors } = checkPluginCompatibility([push], "1.4.2");
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('Plugin "push" needs the plugin "notifications"');
+
+    const notifications = plugin({ name: "notifications", wefter: ">=1.0 <2" });
+    expect(checkPluginCompatibility([push, notifications], "1.4.2").errors).toEqual([]);
+  });
+
+  it("needs format 6 for requires", () => {
+    const { manifest } = plugin({ requires: ["notifications"] });
+    expect(featuresNeedingManifestVersion(manifest)).toEqual([{ feature: "requires", version: 6 }]);
+  });
+
   it("passes a plugin whose range includes the CLI version", () => {
     const result = checkPluginCompatibility([plugin({ wefter: ">=1.0 <2" })], "1.4.2");
     expect(result).toEqual({ errors: [], warnings: [] });

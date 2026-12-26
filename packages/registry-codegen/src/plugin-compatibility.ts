@@ -9,7 +9,7 @@ import semver from "semver";
 import type { DiscoveredPlugin } from "./scan-plugins.js";
 import { describeUnknownManifestKey } from "./unknown-manifest-keys.js";
 import { hasPluginResources } from "./plugin-resources.js";
-import { extractAndroidAppHooks, extractIosAppHooks } from "./lifecycle-hooks.js";
+import { extractAndroidAppHooks, extractIosAppHooks, HOOK_MANIFEST_VERSIONS } from "./lifecycle-hooks.js";
 import { readPluginKotlinSource } from "./read-kotlin-source.js";
 import { readPluginSwiftSource } from "./read-swift-source.js";
 import { LATEST_MANIFEST_VERSION, type Platform, type PluginManifest } from "./schema/plugin-schema.js";
@@ -75,6 +75,7 @@ export function featuresNeedingManifestVersion(
   }
   if ((manifest.ios?.backgroundTasks ?? []).length > 0) features.push({ feature: "ios.backgroundTasks", version: 5 });
   if ((manifest.backgroundMethods ?? []).length > 0) features.push({ feature: "backgroundMethods", version: 6 });
+  if ((manifest.requires ?? []).length > 0) features.push({ feature: "requires", version: 6 });
   if (packageDir !== undefined) {
     for (const platform of ALL_PLATFORMS) {
       if (hasPluginResources(packageDir, platform)) features.push({ feature: `resources/${platform}/`, version: 3 });
@@ -83,7 +84,9 @@ export function featuresNeedingManifestVersion(
       ...extractAndroidAppHooks(readPluginKotlinSource(packageDir)),
       ...extractIosAppHooks(readPluginSwiftSource(packageDir)),
     ];
-    for (const hook of new Set(appHooks)) features.push({ feature: `the "${hook}" app lifecycle hook`, version: 5 });
+    for (const hook of new Set(appHooks)) {
+      features.push({ feature: `the "${hook}" app lifecycle hook`, version: HOOK_MANIFEST_VERSIONS[hook] ?? 5 });
+    }
   }
   return features;
 }
@@ -135,6 +138,7 @@ export interface PluginCompatibilityResult {
  *   includes `cliVersion` (a plugin without a range is allowed, with one warning listing all of them);
  * - no two plugins share a bridge `name`, which would make their methods unreachable;
  * - plugins that leave out a platform are named in a warning, since their methods reject there;
+ * - every plugin another one `requires` is in the app;
  * - `plugin.json` keys this CLI doesn't know are named in a warning, since they are ignored.
  *
  * Pre-release CLI versions (`1.4.0-beta.1`) match a range as if they were the release.
@@ -185,6 +189,16 @@ export function checkPluginCompatibility(plugins: DiscoveredPlugin[], cliVersion
         `theirs. Third-party plugins should prefix their bridge name with their organisation or product ` +
         `("acme-${name}"); unprefixed names are kept for @wefterjs plugins.`,
     );
+  }
+
+  for (const { manifest } of plugins) {
+    for (const required of manifest.requires ?? []) {
+      if (packagesByName.has(required)) continue;
+      errors.push(
+        `Plugin "${manifest.name}" needs the plugin "${required}", which this app doesn't have. Add it with ` +
+          `\`wefter add\` (@wefterjs/${required} for an official plugin), or remove "${manifest.name}".`,
+      );
+    }
   }
 
   if (withoutRange.length > 0) {

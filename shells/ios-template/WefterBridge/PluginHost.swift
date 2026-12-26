@@ -9,7 +9,7 @@ import UserNotifications
 /// later, with the app's screen; callbacks that arrive before that wait here until ``setPlugins(_:)``.
 ///
 /// Callbacks that can come with no screen at all (launch, silent pushes, background tasks, background URL
-/// sessions) go to the plugins' `class func` hooks instead, through `GeneratedRegistry.pluginTypes`, in
+/// sessions, notification buttons) go to the plugins' `class func` hooks instead, through `GeneratedRegistry.pluginTypes`, in
 /// `wefter.config.json` plugin order. A hook that throws is logged with the plugin's name and the other
 /// plugins' hooks still run.
 final class PluginHost: NSObject, UNUserNotificationCenterDelegate {
@@ -185,12 +185,30 @@ final class PluginHost: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        for (name, type) in GeneratedRegistry.pluginTypes {
+            let took = Self.runHook(name, "didReceiveNotificationResponse") {
+                try type.didReceiveNotificationResponse(response, completion: Self.onceOnMain(completionHandler))
+            }
+            if took == true { return }
+        }
         guard hasPlugins else {
             pendingResponses.append((response, completionHandler))
             return
         }
         deliver(response)
         completionHandler()
+    }
+
+    /// Wraps a system completion handler so a plugin can call it from any thread and more than once.
+    private static func onceOnMain(_ handler: @escaping () -> Void) -> () -> Void {
+        var called = false
+        return {
+            DispatchQueue.main.async {
+                guard !called else { return }
+                called = true
+                handler()
+            }
+        }
     }
 
     private func deliver(_ response: UNNotificationResponse) {

@@ -15,8 +15,8 @@ import UserNotifications
 /// Some code has to run when there is no screen yet, or none at all: an SDK that starts at launch, a silent
 /// push or a background task that wakes the app. Override the `class func` hooks for that
 /// (``appDidFinishLaunching(options:)``, ``didReceiveRemoteNotification(_:completion:)``,
-/// ``performBackgroundTask(_:)``, ``handleEventsForBackgroundURLSession(_:completion:)``). They run on the
-/// main thread, in `wefter.config.json` plugin order, and an error one throws is logged with the plugin's name
+/// ``performBackgroundTask(_:)``, ``handleEventsForBackgroundURLSession(_:completion:)``,
+/// ``didReceiveNotificationResponse(_:completion:)``). They run on the main thread, in `wefter.config.json` plugin order, and an error one throws is logged with the plugin's name
 /// without stopping the other plugins. To reach the page from them, use ``holdEvent(_:_:)``, or the plugin's
 /// instance through `WefterBridge.plugin(withId:)` when the screen exists.
 open class WefterPlugin {
@@ -51,10 +51,11 @@ open class WefterPlugin {
     ///
     /// With `hold`, the event waits in ``EventInbox`` until the page listens for `hookName`, so it is not
     /// lost when it happens before the page has loaded (a notification tap that launched the app). Without
-    /// it, only listeners registered at that moment get it.
-    public func emit(_ hookName: String, _ data: [String: Any], hold: Bool = false) {
-        if hold {
-            EventInbox.shared.hold(hookName, data)
+    /// it, only listeners registered at that moment get it. With `persist` as well, it is kept on disk and
+    /// survives the app being ended, for up to a week.
+    public func emit(_ hookName: String, _ data: [String: Any], hold: Bool = false, persist: Bool = false) {
+        if hold || persist {
+            EventInbox.shared.hold(hookName, data, persist: persist)
         } else {
             dispatcher.emit(hookName, data)
         }
@@ -137,10 +138,24 @@ open class WefterPlugin {
         completion: @escaping () -> Void
     ) throws -> Bool { false }
 
+    /// The user acted on a notification, whether or not the app has a screen. Called before the plugins'
+    /// ``handleNotificationResponse(_:)``, for buttons that work without opening the app: iOS then starts the
+    /// app in the background, where no plugin instance may ever exist.
+    ///
+    /// Return `true` when the plugin deals with it here, then call `completion` once its work is done, within
+    /// about 30 seconds. Return `false`, without calling `completion`, to leave it to other plugins and to
+    /// ``handleNotificationResponse(_:)``. Leave taps that open the app to that method, as the page is
+    /// about to load then.
+    open class func didReceiveNotificationResponse(
+        _ response: UNNotificationResponse,
+        completion: @escaping () -> Void
+    ) throws -> Bool { false }
+
     /// Holds an event for the page until it listens for `hookName`, like `emit(_:_:hold: true)`. For the app
-    /// hooks above, which have no instance to emit from.
-    public class func holdEvent(_ hookName: String, _ data: [String: Any]) {
-        EventInbox.shared.hold(hookName, data)
+    /// hooks above, which have no instance to emit from. With `persist` the event also survives the app being
+    /// ended.
+    public class func holdEvent(_ hookName: String, _ data: [String: Any], persist: Bool = false) {
+        EventInbox.shared.hold(hookName, data, persist: persist)
     }
     #endif
 }

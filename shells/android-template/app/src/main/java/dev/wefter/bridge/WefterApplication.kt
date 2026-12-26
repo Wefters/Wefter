@@ -14,6 +14,7 @@ import android.content.res.Configuration
 class WefterApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        EventInbox.open(this)
         GeneratedRegistry.onApplicationCreate(this)
     }
 

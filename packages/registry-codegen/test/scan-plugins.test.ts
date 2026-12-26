@@ -21,6 +21,7 @@ describe("scanPlugins", () => {
       ios: { entitlements: {}, infoPlist: {}, backgroundTasks: [] },
       methods: [],
       backgroundMethods: [],
+      requires: [],
       hooks: [],
       events: [],
     });
@@ -41,6 +42,7 @@ describe("scanPlugins", () => {
       ios: { entitlements: {}, infoPlist: {}, backgroundTasks: [] },
       methods: ["scan", "cancel"],
       backgroundMethods: [],
+      requires: [],
       hooks: ["onActivityResult"],
       events: ["result", "error"],
     });

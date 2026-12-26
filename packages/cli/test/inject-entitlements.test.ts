@@ -9,6 +9,7 @@ import {
   deepLinkEntitlements,
   injectEntitlementsIos,
   renderIosEntitlements,
+  withPushEnvironment,
 } from "../src/native/inject-entitlements.js";
 
 const iosTemplateDir = join(dirname(fileURLToPath(import.meta.url)), "../../../shells/ios-template");
@@ -43,6 +44,24 @@ afterEach(() => {
 
 const xcconfig = (env: string) => readFileSync(join(configDir, `Environment-${env}.xcconfig`), "utf-8");
 const entitlementsFile = (env: string) => readFileSync(iosEntitlementsPath(appDir, env), "utf-8");
+
+describe("withPushEnvironment", () => {
+  it("lets the build choose Apple's push service, development unless told otherwise", () => {
+    const entitlements = withPushEnvironment(mergeIosEntitlements([push]), {});
+    expect(entitlements).toEqual({ "aps-environment": "$(WEFTER_PUSH_ENVIRONMENT)" });
+
+    injectEntitlementsIos(plistPath, configDir, { development: entitlements });
+    expect(entitlementsFile("development")).toContain("<string>$(WEFTER_PUSH_ENVIRONMENT)</string>");
+    expect(xcconfig("development")).toContain("WEFTER_PUSH_ENVIRONMENT = development");
+    expect(xcconfig("production")).not.toContain("WEFTER_PUSH_ENVIRONMENT");
+  });
+
+  it("keeps the app's own value and apps without push as they are", () => {
+    const own = { "aps-environment": "production" };
+    expect(withPushEnvironment(own, own)).toEqual(own);
+    expect(withPushEnvironment({}, {})).toEqual({});
+  });
+});
 
 describe("renderIosEntitlements", () => {
   it("renders strings, booleans and lists, escaping XML", () => {

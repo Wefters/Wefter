@@ -1,5 +1,6 @@
 import type { WefterConfig } from "../config/wefter-config-schema.js";
 import { resolveIosSigning, type ResolvedIosSigning } from "../config/signing-config.js";
+import { PUSH_ENVIRONMENT_SETTING } from "./inject-entitlements.js";
 
 /** iOS signing values as environment variables, for hooks and scripts. */
 export function buildIosSigningEnv(config: WefterConfig, projectDir = process.cwd()): NodeJS.ProcessEnv {
@@ -29,6 +30,14 @@ export function signingSettingsFor(signing: ResolvedIosSigning): string[] {
   }
   if (signing.signingIdentity) settings.push(`CODE_SIGN_IDENTITY=${signing.signingIdentity}`);
   return settings;
+}
+
+/**
+ * The push service an archive is signed for (see `withPushEnvironment`): a distribution profile given by name
+ * only allows Apple's production service. Automatic signing archives for development and changes it on export.
+ */
+export function pushEnvironmentSettings(signing: ResolvedIosSigning, distribution = false): string[] {
+  return distribution && signing.provisioningProfile ? [`${PUSH_ENVIRONMENT_SETTING}=production`] : [];
 }
 
 /**

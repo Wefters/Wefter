@@ -460,6 +460,25 @@ export function migrateLegacyConfig(raw: unknown): unknown {
 const BackgroundSchema = z.object({ entry: z.string().min(1) }).strict();
 
 /**
+ * Notifications (`@wefterjs/notifications`), for Android; iOS uses the app icon:
+ *
+ * - `icon`: a PNG or SVG with a transparent background. Android draws only its shape, in one colour.
+ * - `color`: the colour of the icon and the app's name in the notification.
+ * - `exactAlarms`: asks for the permission to show scheduled notifications at the exact minute
+ *   (`exact: true`). Google Play allows it only for apps such as alarm clocks and calendars.
+ */
+const NotificationsSchema = z
+  .object({
+    icon: z.string().min(1).optional(),
+    color: z
+      .string()
+      .regex(/^#[0-9A-Fa-f]{6}$/, "must be a 6-digit hex color, e.g. #3366FF")
+      .optional(),
+    exactAlarms: z.boolean().default(false),
+  })
+  .strict();
+
+/**
  * The orientations the app is shown in:
  *
  * - `portrait` (the default): portrait only on phones. Tablets rotate freely, as the App Store requires of
@@ -511,6 +530,7 @@ export function legacyConfigNotes(raw: unknown): string[] {
  * - `deepLinks`: custom URL schemes and verified web domains the app opens for.
  * - `keyboard`: keyboard behaviour in the web view.
  * - `background`: the script that runs background tasks.
+ * - `notifications`: the notification icon and colour, and exact alarms, on Android.
  * - `profile`, `systemBars`, `gestures`, `audio`, `text`: the kind of app, and the system bars, gestures,
  *   sound and text size it starts with.
  * - `permissions`: camera, microphone and location used by the web app itself, with the iOS messages.
@@ -556,6 +576,8 @@ export const WefterConfigSchema = z.preprocess(
     keyboard: KeyboardSchema.optional(),
 
     background: BackgroundSchema.optional(),
+
+    notifications: NotificationsSchema.optional(),
 
     profile: ProfileSchema.optional(),
     systemBars: SystemBarsSchema.optional(),
@@ -608,6 +630,9 @@ export type AppOrientation = z.infer<typeof OrientationSchema>;
 
 /** `frames` from `wefter.config.json`. */
 export type FramesConfig = z.infer<typeof FramesSchema>;
+
+/** `notifications` from `wefter.config.json`. */
+export type NotificationsConfig = z.infer<typeof NotificationsSchema>;
 
 /** `localization` from `wefter.config.json`. */
 export type LocalizationConfig = z.infer<typeof LocalizationSchema>;
