@@ -32,7 +32,7 @@ For the `wefter` command everywhere, install it globally:
 npm install -g @wefterjs/cli
 ```
 
-Pre-releases are published under the `beta` tag (`pnpm add -D @wefterjs/cli@beta`, `npm install -g @wefterjs/cli@beta`). Without an install, run it once with `npx @wefterjs/cli init`.
+Without an install, run it once with `npx @wefterjs/cli init`.
 
 The CLI is installed as a development dependency. It operates on the build host and does not ship inside the compiled mobile application. The runtime counterpart is [`@wefterjs/core`](../core).
 
