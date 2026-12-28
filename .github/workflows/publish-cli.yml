@@ -8,11 +8,25 @@ on:
         required: true
         type: boolean
         default: false
+      dry_run:
+        description: "Only check, build and test; publish nothing"
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: publish-cli
+
+permissions:
+  contents: read
 
 jobs:
   prepare:
-    name: Build & Test @wefterjs/cli
+    name: Check, build & test @wefterjs/cli
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,6 +40,13 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Check the version
+        id: check
+        env:
+          BETA: ${{ inputs.beta }}
+          REF: ${{ github.ref }}
+        run: node .github/scripts/check-release.mjs cli
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -34,9 +55,14 @@ jobs:
           pnpm --filter @wefterjs/cli... build
           pnpm --filter @wefterjs/cli test
 
+      - name: List the files of the package
+        working-directory: packages/cli
+        run: npm pack --dry-run
+
   publish:
     name: Publish @wefterjs/cli
     needs: prepare
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.beta && 'npm-beta' || 'npm-production' }}
     permissions:
@@ -70,12 +96,25 @@ jobs:
           '
           pnpm --filter @wefterjs/cli... build
 
-      - name: Publish to npm via OIDC (beta)
-        if: inputs.beta
+      - name: Publish to npm via OIDC
         working-directory: packages/cli
-        run: npm publish --provenance --access public --tag beta
+        run: npm publish --provenance --access public --tag ${{ inputs.beta && 'beta' || 'latest' }}
 
-      - name: Publish to npm via OIDC (production)
-        if: ${{ !inputs.beta }}
-        working-directory: packages/cli
-        run: npm publish --provenance --access public
+  release:
+    name: Tag and GitHub release
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "@wefterjs/cli $VERSION" \
+            --notes "Install: \`npm install -D @wefterjs/cli@$VERSION\`
+
+          What changed: https://wefter.dev/changelog/cli" ${{ inputs.beta && '--prerelease' || '' }}
