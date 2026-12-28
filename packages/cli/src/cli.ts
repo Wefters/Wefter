@@ -387,7 +387,7 @@ function runPlatformLabel(platform: RunPlatform): string {
  */
 program
   .command("run")
-  .description("Sync, build, install and launch the app — optionally with hot reload")
+  .description("Build, install and launch the synced app — optionally with hot reload")
   .argument("<platform>", 'target platform: "android", "ios" or "all" (both, with one dev server)')
   .argument("[projectDir]", "project root directory", process.cwd())
   .option("--watch", "enable hot reload via a local dev server", false)

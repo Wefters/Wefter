@@ -4,7 +4,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLI_VERSION } from "../internal/version.js";
 
@@ -54,6 +54,13 @@ export function checkSyncFreshness(projectDir: string): SyncFreshness {
   }
 
   return { fresh: true };
+}
+
+/** Whether the web app in `webDir` was built after the last sync, so the native project holds an older one. */
+export function isWebBuildNewerThanSync(projectDir: string, webDir: string): boolean {
+  const built = statSync(join(projectDir, webDir, "index.html"), { throwIfNoEntry: false });
+  const synced = statSync(syncMarkerPath(projectDir), { throwIfNoEntry: false });
+  return built !== undefined && synced !== undefined && built.mtimeMs > synced.mtimeMs;
 }
 
 /** Records the current config and CLI version as synced. */

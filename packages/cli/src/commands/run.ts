@@ -34,7 +34,7 @@ import {
 } from "../config/project-paths.js";
 import type { WefterConfig } from "../config/wefter-config-schema.js";
 import { runTransactionalSync } from "../utils/transactional-sync.js";
-import { checkSyncFreshness } from "../plugins/sync-freshness.js";
+import { checkSyncFreshness, isWebBuildNewerThanSync } from "../plugins/sync-freshness.js";
 import { resolveRegisteredPlugins, unresolvedRegisteredPlugins } from "../plugins/registry.js";
 import { runHook } from "../hooks/run-hook.js";
 import { step } from "../ui/steps.js";
@@ -52,6 +52,8 @@ export interface RunOptions {
    * left running when the run fails.
    */
   devServer?: DevServer;
+  /** Set by `run all`, which has already warned about an old web build. */
+  partOfAll?: boolean;
 }
 
 /** iOS run options; `simulator` picks a simulator and `device` picks a physical iOS device. */
@@ -94,6 +96,14 @@ function environmentOf(config: WefterConfig, env: string) {
 function assertSynced(projectDir: string): void {
   const freshness = checkSyncFreshness(projectDir);
   if (!freshness.fresh) throw new Error(freshness.reason);
+}
+
+/** Warns when the app would open an older web build than the one in `webDir`. */
+function warnOldWebBuild(projectDir: string, webDir: string): void {
+  if (!isWebBuildNewerThanSync(projectDir, webDir)) return;
+  logger.warn(
+    `${webDir} was built after the last sync, so the app opens the older web build. Run \`wefter sync\` first.`,
+  );
 }
 
 /** Warns about plugins listed in the config but not installed. */
@@ -143,6 +153,7 @@ export async function run(projectDir: string, options: RunOptions): Promise<RunS
   const config = loadWefterConfig(projectDir);
   const environment = environmentOf(config, options.env);
   assertSynced(projectDir);
+  if (!options.watch && !options.partOfAll) warnOldWebBuild(projectDir, config.webDir);
   warnUnresolved(unresolvedRegisteredPlugins(pluginsDirPath(projectDir, config), config.plugins));
 
   const device = await resolveAdbDevice();
@@ -229,6 +240,7 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
   const config = loadWefterConfig(projectDir);
   const environment = environmentOf(config, options.env);
   assertSynced(projectDir);
+  if (!options.watch && !options.partOfAll) warnOldWebBuild(projectDir, config.webDir);
 
   const pluginsDir = pluginsDirPath(projectDir, config);
   const resolved = resolveRegisteredPlugins(pluginsDir, config.plugins);
@@ -371,6 +383,7 @@ export async function runAll(projectDir: string, options: RunAllOptions): Promis
   const config = loadWefterConfig(projectDir);
   const environment = environmentOf(config, options.env);
   assertSynced(projectDir);
+  if (!options.watch) warnOldWebBuild(projectDir, config.webDir);
 
   const platforms: RunPlatform[] = ["android"];
   if ((options.hostPlatform ?? process.platform) === "darwin") {
@@ -386,6 +399,7 @@ export async function runAll(projectDir: string, options: RunAllOptions): Promis
     env: options.env,
     lan: options.lan,
     devServer: devServer ?? undefined,
+    partOfAll: true,
   };
   const start = (platform: RunPlatform) =>
     platform === "android"
