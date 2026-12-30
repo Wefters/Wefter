@@ -1201,6 +1201,67 @@ describe("sync: app lifecycle hooks and background tasks", () => {
       true,
     );
   });
+
+  it("warns an ejected project missing BackgroundBridge for any plugin that uses it", async () => {
+    const pingDir = join(projectDir, "plugins/ping-test");
+    mkdirSync(join(pingDir, "android"), { recursive: true });
+    writeFileSync(
+      join(pingDir, "android/PingTestPlugin.kt"),
+      `package dev.wefter.bridge\n\nimport android.content.Context\nimport org.json.JSONObject\n\n` +
+        `class PingTestPlugin(context: Context, dispatcher: BridgeDispatcher) : WefterPlugin(context, dispatcher) {\n` +
+        `    @WefterMethod\n` +
+        `    fun ping(payload: JSONObject, callback: (Result<Any>) -> Unit) {}\n` +
+        `}\n`,
+    );
+    writeFileSync(
+      join(pingDir, "plugin.json"),
+      JSON.stringify({
+        ...JSON.parse(readFileSync(join(pingDir, "plugin.json"), "utf-8")),
+        manifestVersion: 6,
+        methods: ["ping"],
+        backgroundMethods: ["ping"],
+      }),
+    );
+
+    const deviceIosDir = join(projectDir, "plugins/device-info/ios");
+    mkdirSync(deviceIosDir, { recursive: true });
+    writeFileSync(
+      join(deviceIosDir, "DeviceInfoPlugin.swift"),
+      `final class DeviceInfoPlugin: WefterPlugin {\n    func check() { _ = BackgroundBridge.self }\n}\n`,
+    );
+
+    await eject(projectDir);
+    rmSync(join(projectDir, "android/app/src/main/java/com/example/app/BackgroundBridge.kt"), { force: true });
+    rmSync(join(projectDir, "ios/WefterBridge/BackgroundBridge.swift"), { force: true });
+
+    const result = await sync(projectDir);
+
+    const warning = result.warnings.find((w) => w.includes("BackgroundBridge.kt and BackgroundBridge.swift"));
+    expect(warning).toBeDefined();
+    expect(warning).toContain('"ping-test"');
+    expect(warning).toContain('"device-info"');
+  });
+
+  it("generates the notification icon when any Android plugin requests POST_NOTIFICATIONS", async () => {
+    const pingDir = join(projectDir, "plugins/ping-test");
+    const pingKt = join(pingDir, "android/PingTestPlugin.kt");
+    writeFileSync(pingKt, `${readFileSync(pingKt, "utf-8")}\n// PERMISSION_DENIED\n`);
+    const pingManifest = join(pingDir, "plugin.json");
+    writeFileSync(
+      pingManifest,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(pingManifest, "utf-8")),
+        permissions: { android: ["android.permission.POST_NOTIFICATIONS"] },
+      }),
+    );
+
+    const result = await sync(projectDir);
+
+    expect(
+      existsSync(join(projectDir, ".wefter/native/android/app/src/main/res/drawable/wefter_notification_icon.xml")),
+    ).toBe(true);
+    expect(result.warnings.some((w) => w.includes("notifications.icon"))).toBe(true);
+  });
 });
 
 describe("sync: capability lock", () => {

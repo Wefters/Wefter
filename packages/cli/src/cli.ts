@@ -35,7 +35,7 @@ import { iconGenerate } from "./commands/icon.js";
 import { splashGenerate } from "./commands/splash.js";
 import { pluginChecksum, pluginValidate } from "./commands/plugin-validate.js";
 import { checkDeepLinkDomains, deepLinkFiles } from "./commands/deep-links.js";
-import { checkPushSetup } from "./doctor/push-checks.js";
+import { runPluginDoctorChecks } from "./doctor/plugin-checks.js";
 import { runAllChecks } from "./doctor/checks.js";
 import { runReleaseReadinessChecks } from "./doctor/release-readiness.js";
 import { allPassed, buildReportLines } from "./doctor/report.js";
@@ -115,7 +115,7 @@ program
   .action(async (projectDir: string, opts: { releaseReadiness: boolean }) => {
     logger.info("Running environment checks...");
 
-    const results = [...(await runAllChecks()), ...(await checkPushSetup(resolve(projectDir)))];
+    const results = [...(await runAllChecks()), ...(await runPluginDoctorChecks(resolve(projectDir)))];
     for (const line of buildReportLines(results)) {
       logger.segmentColor(line);
     }

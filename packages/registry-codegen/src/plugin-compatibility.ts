@@ -75,6 +75,11 @@ export function featuresNeedingManifestVersion(
   }
   if ((manifest.ios?.backgroundTasks ?? []).length > 0) features.push({ feature: "ios.backgroundTasks", version: 5 });
   if ((manifest.backgroundMethods ?? []).length > 0) features.push({ feature: "backgroundMethods", version: 6 });
+  if (manifest.backgroundRunner !== undefined) features.push({ feature: "backgroundRunner", version: 6 });
+  if ((manifest.doctor ?? []).length > 0) features.push({ feature: "doctor", version: 6 });
+  if (manifest.android?.usesNotificationIcon) {
+    features.push({ feature: "android.usesNotificationIcon", version: 6 });
+  }
   if ((manifest.requires ?? []).length > 0) features.push({ feature: "requires", version: 6 });
   if (packageDir !== undefined) {
     for (const platform of ALL_PLATFORMS) {

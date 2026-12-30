@@ -22,19 +22,40 @@ export const ENTITLEMENTS_HEADER =
 export const PUSH_ENVIRONMENT_SETTING = "WEFTER_PUSH_ENVIRONMENT";
 
 /**
- * Makes `aps-environment` follow the build. Plugins ask for push with a fixed value, but the right one
- * depends on the signing: a profile for development holds `development`, one for the App Store, TestFlight or
- * ad hoc `production`, and signing fails when the app says otherwise. The value becomes a build setting,
- * `development` unless the build signs with a distribution profile. (With automatic signing the archive is
- * signed for development, and exporting it for the store changes the value.) A value the app sets itself in
- * `ios.entitlements` is left alone.
+ * Entitlements whose value depends on the signing profile (`development` vs `production`) and the
+ * Xcode build setting that controls each.
+ */
+export const SIGNING_ENVIRONMENT_ENTITLEMENTS: Readonly<Record<string, string>> = {
+  "aps-environment": PUSH_ENVIRONMENT_SETTING,
+};
+
+/**
+ * Rewrites entitlements in `SIGNING_ENVIRONMENT_ENTITLEMENTS` to `$(SETTING)` so they follow the
+ * signing profile unless the app explicitly overrides them in `ios.entitlements`.
+ */
+export function withSigningEnvironmentSettings(
+  entitlements: IosEntitlements,
+  overrides: Record<string, EntitlementValue | null>,
+  rules: Readonly<Record<string, string>> = SIGNING_ENVIRONMENT_ENTITLEMENTS,
+): IosEntitlements {
+  let result = entitlements;
+  for (const [key, setting] of Object.entries(rules)) {
+    if (result[key] !== undefined && overrides[key] === undefined) {
+      if (result === entitlements) result = { ...entitlements };
+      result[key] = `$(${setting})`;
+    }
+  }
+  return result;
+}
+
+/**
+ * Makes `aps-environment` follow the build. Kept as an alias for {@link withSigningEnvironmentSettings}.
  */
 export function withPushEnvironment(
   entitlements: IosEntitlements,
   overrides: Record<string, EntitlementValue | null>,
 ): IosEntitlements {
-  if (entitlements["aps-environment"] === undefined || overrides["aps-environment"] !== undefined) return entitlements;
-  return { ...entitlements, "aps-environment": `$(${PUSH_ENVIRONMENT_SETTING})` };
+  return withSigningEnvironmentSettings(entitlements, overrides);
 }
 
 /** The entitlement Universal Links need, for an environment's verified domains. Empty without domains. */
@@ -96,7 +117,11 @@ export function injectEntitlementsIos(
     writeGeneratedFile(entitlementsPath, entitlements, `entitlements of the "${env}" environment`);
 
     const lines = entitlements ? [`CODE_SIGN_ENTITLEMENTS = ${basename(appDir)}/${basename(entitlementsPath)}`] : [];
-    if (entitlements?.includes(PUSH_ENVIRONMENT_SETTING)) lines.push(`${PUSH_ENVIRONMENT_SETTING} = development`);
+    if (entitlements) {
+      for (const setting of new Set(Object.values(SIGNING_ENVIRONMENT_ENTITLEMENTS))) {
+        if (entitlements.includes(`$(${setting})`)) lines.push(`${setting} = development`);
+      }
+    }
     const block = [IOS_XCCONFIG_ENTITLEMENTS_START, ...lines, IOS_XCCONFIG_ENTITLEMENTS_END].join("\n");
     const xcconfigPath = join(configDir, `Environment-${env}.xcconfig`);
     const xcconfig = readFileSync(xcconfigPath, "utf-8");

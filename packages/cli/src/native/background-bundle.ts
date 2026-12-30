@@ -8,14 +8,12 @@
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { DiscoveredPlugin } from "@wefterjs/registry-codegen";
 import { parse } from "dotenv";
 import type { WefterConfig } from "../config/wefter-config-schema.js";
 
 /** Name of the bundled script in both native projects. */
 export const BACKGROUND_BUNDLE_FILE = "wefter-background.js";
-
-/** Bridge name of the plugin that runs the script. */
-export const BACKGROUND_PLUGIN = "background";
 
 /** The import the app's script is loaded with. */
 const ENTRY_NAME = "wefter:background-entry";
@@ -72,14 +70,14 @@ function withLocations(error: unknown): unknown {
 /**
  * Bundles the background script into `outFile`s, or removes them when the config names no script.
  *
- * @param plugins Bridge names of the installed plugins.
+ * @param plugins Discovered plugins for the app; exactly one must declare `backgroundRunner` when `background.entry` is set.
  * @returns Warnings that don't stop the sync.
- * @throws {Error} When the script is missing or doesn't compile, or the background plugin isn't installed.
+ * @throws {Error} When the script is missing or doesn't compile, or no/multiple `backgroundRunner` plugins are installed.
  */
 export async function bundleBackgroundScript(
   projectDir: string,
   config: WefterConfig,
-  plugins: string[],
+  plugins: DiscoveredPlugin[],
   outFiles: string[],
 ): Promise<string[]> {
   for (const file of outFiles) rmSync(file, { force: true });
@@ -90,12 +88,20 @@ export async function bundleBackgroundScript(
   if (!existsSync(entryPath)) {
     throw new Error(`wefter.config.json's "background.entry" points to ${entry}, which doesn't exist.`);
   }
-  if (!plugins.includes(BACKGROUND_PLUGIN)) {
+  const runners = plugins.filter((p) => p.manifest.backgroundRunner !== undefined);
+  if (runners.length === 0) {
     throw new Error(
-      `wefter.config.json sets "background.entry", but nothing runs it: add the @wefterjs/background plugin with ` +
-        `\`wefter add @wefterjs/background\`, or remove "background".`,
+      `wefter.config.json sets "background.entry", but no installed plugin declares "backgroundRunner". ` +
+        `Install a background-runner plugin or remove "background".`,
     );
   }
+  if (runners.length > 1) {
+    throw new Error(
+      `Multiple plugins declare "backgroundRunner" (${runners.map((p) => `"${p.manifest.name}"`).join(", ")}); ` +
+        `only one background runner can be active.`,
+    );
+  }
+  const runner = runners[0].manifest.backgroundRunner!;
 
   // Loaded only here, so projects without background work never start esbuild.
   const { build } = await import("esbuild");
@@ -106,9 +112,9 @@ export async function bundleBackgroundScript(
     result = await build({
       stdin: {
         contents:
-          `import "@wefterjs/background/runtime";\n` +
+          `import ${JSON.stringify(runner.runtime)};\n` +
           `import "${ENTRY_NAME}";\n` +
-          `import "@wefterjs/background/ready";\n`,
+          `import ${JSON.stringify(runner.ready)};\n`,
         resolveDir: projectDir,
         sourcefile: "wefter-background-entry.js",
       },

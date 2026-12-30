@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import sharp from "sharp";
-import { checkPushSetup } from "../src/doctor/push-checks.js";
+import { runPluginDoctorChecks } from "../src/doctor/plugin-checks.js";
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "wefter-push-checks-"));
+  dir = mkdtempSync(join(tmpdir(), "wefter-plugin-checks-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -29,29 +29,60 @@ function writeFirebase(packageName: string, projectNumber = "123456"): void {
   writeFileSync(join(dir, "google-services.json"), JSON.stringify(services));
 }
 
-const byName = async () => Object.fromEntries((await checkPushSetup(dir)).map((r) => [r.name, r]));
+const byName = async () => Object.fromEntries((await runPluginDoctorChecks(dir)).map((r) => [r.name, r]));
 const nativeFiles = { android: ["google-services.json"] };
 
-describe("checkPushSetup", () => {
-  it("says nothing outside a project or without these plugins", async () => {
-    expect(await checkPushSetup(dir)).toEqual([]);
+const notifyDoctor = [
+  {
+    type: "configAsset",
+    path: "notifications.icon",
+    label: "Notification icon",
+    rule: "transparentImage",
+    missingWarning: "none, so Android shows a bell",
+    fix: "use a transparent PNG",
+  },
+];
+
+const pushDoctor = [
+  {
+    type: "nativeFile",
+    platform: "android",
+    file: "google-services.json",
+    label: "Firebase file",
+    validator: "googleServices",
+    fix: "download google-services.json",
+  },
+  {
+    type: "entitlement",
+    key: "aps-environment",
+    label: "iOS push entitlement",
+    detail: "the App ID {bundleId} also needs Push Notifications",
+  },
+];
+
+describe("runPluginDoctorChecks", () => {
+  it("says nothing outside a project or without plugins declaring doctor checks", async () => {
+    expect(await runPluginDoctorChecks(dir)).toEqual([]);
     writePlugin("camera");
     writeProject(["camera"]);
-    expect(await checkPushSetup(dir)).toEqual([]);
+    expect(await runPluginDoctorChecks(dir)).toEqual([]);
   });
 
-  it("only looks at the icon for an app without Push", async () => {
-    writePlugin("notifications");
-    writeProject(["notifications"]);
-    const results = await checkPushSetup(dir);
+  it("runs declarative checks for any plugin name", async () => {
+    writePlugin("acme-notify", { doctor: notifyDoctor });
+    writeProject(["acme-notify"]);
+    const results = await runPluginDoctorChecks(dir);
     expect(results.map((r) => r.name)).toEqual(["Notification icon"]);
     expect(results[0]).toMatchObject({ passed: true, warning: true });
   });
 
-  describe("with Push", () => {
+  describe("with declarative nativeFile and entitlement checks", () => {
     beforeEach(() => {
-      writePlugin("notifications");
-      writePlugin("push-notification", { ios: { entitlements: { "aps-environment": "development" } } });
+      writePlugin("acme-notify", { doctor: notifyDoctor });
+      writePlugin("acme-push", {
+        ios: { entitlements: { "aps-environment": "development" } },
+        doctor: pushDoctor,
+      });
     });
 
     it("passes a complete setup", async () => {
@@ -59,17 +90,17 @@ describe("checkPushSetup", () => {
         .png()
         .toFile(join(dir, "icon.png"));
       writeFirebase("com.example.dev");
-      writeProject(["notifications", "push-notification"], { nativeFiles, notifications: { icon: "icon.png" } });
-      const results = await checkPushSetup(dir);
+      writeProject(["acme-notify", "acme-push"], { nativeFiles, notifications: { icon: "icon.png" } });
+      const results = await runPluginDoctorChecks(dir);
       expect(results).toHaveLength(3);
       expect(results.every((r) => r.passed && !r.warning)).toBe(true);
     });
 
     it("finds a missing Firebase file, one for another app, and a placeholder", async () => {
-      writeProject(["notifications", "push-notification"]);
+      writeProject(["acme-notify", "acme-push"]);
       expect((await byName())["Firebase file (development)"]).toMatchObject({ passed: false });
 
-      writeProject(["notifications", "push-notification"], { nativeFiles });
+      writeProject(["acme-notify", "acme-push"], { nativeFiles });
       writeFirebase("com.example.other");
       const other = (await byName())["Firebase file (development)"];
       expect(other.passed).toBe(false);
@@ -81,7 +112,7 @@ describe("checkPushSetup", () => {
     });
 
     it("finds a push entitlement the app removed", async () => {
-      writeProject(["notifications", "push-notification"], {
+      writeProject(["acme-notify", "acme-push"], {
         nativeFiles,
         ios: { entitlements: { "aps-environment": null } },
       });

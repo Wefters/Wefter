@@ -325,6 +325,52 @@ export type Platform = z.infer<typeof PlatformSchema>;
  * - `requires`: bridge names of other plugins this one can't work without; sync fails when the app lacks one.
  *   Needs `manifestVersion` 6.
  */
+/** A declarative `wefter doctor` check declared by a plugin in `plugin.json`. */
+export const DoctorCheckSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("nativeFile"),
+    platform: PlatformSchema,
+    file: z.string().min(1),
+    label: z.string().min(1),
+    validator: z.enum(["json", "googleServices"]).optional(),
+    fix: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("entitlement"),
+    key: EntitlementKeySchema,
+    label: z.string().min(1),
+    detail: z.string().min(1).optional(),
+    fix: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("configAsset"),
+    path: z.string().min(1),
+    label: z.string().min(1),
+    rule: z.enum(["transparentImage"]).optional(),
+    missingWarning: z.string().min(1).optional(),
+    fix: z.string().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal("infoPlistKey"),
+    key: InfoPlistKeySchema,
+    label: z.string().min(1),
+    fix: z.string().min(1).optional(),
+  }),
+]);
+
+/** A declarative `wefter doctor` check. */
+export type DoctorCheck = z.infer<typeof DoctorCheckSchema>;
+
+/** Background script runtime entrypoints declared by a background-runner plugin. */
+export const BackgroundRunnerSchema = z.object({
+  runtime: z.string().min(1),
+  ready: z.string().min(1),
+});
+
+/** Background script runtime entrypoints. */
+export type BackgroundRunner = z.infer<typeof BackgroundRunnerSchema>;
+
+/** A parsed `plugin.json`. */
 export const PluginManifestSchema = z.object({
   name: z.string().min(1),
   manifestVersion: z.number().int().min(1).default(1),
@@ -382,6 +428,7 @@ export const PluginManifestSchema = z.object({
       manifestEntries: z.array(ManifestEntrySchema).default([]),
       metaData: z.array(MetaDataSchema).default([]),
       queries: QueriesSchema.default({ packages: [], intents: [] }),
+      usesNotificationIcon: z.boolean().optional(),
     })
     .default({ manifestEntries: [], metaData: [], queries: { packages: [], intents: [] } }),
   ios: z
@@ -396,6 +443,8 @@ export const PluginManifestSchema = z.object({
     .default({ entitlements: {}, infoPlist: {}, backgroundTasks: [] }),
   methods: z.array(z.string()).default([]),
   backgroundMethods: z.array(z.string()).default([]),
+  backgroundRunner: BackgroundRunnerSchema.optional(),
+  doctor: z.array(DoctorCheckSchema).optional(),
   requires: z.array(z.string().min(1)).default([]),
   hooks: z.array(z.string()).default([]),
   events: z.array(z.string()).default([]),

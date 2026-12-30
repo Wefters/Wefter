@@ -8,6 +8,7 @@
 /** The bridge names of the official `@wefterjs/*` plugins. */
 export const OFFICIAL_BRIDGE_NAMES: ReadonlySet<string> = new Set([
   "app",
+  "background",
   "biometric",
   "browser",
   "clipboard",
@@ -17,6 +18,8 @@ export const OFFICIAL_BRIDGE_NAMES: ReadonlySet<string> = new Set([
   "flash-light",
   "haptics",
   "network",
+  "notifications",
+  "push-notification",
   "scanner",
   "screen",
   "secure-storage",

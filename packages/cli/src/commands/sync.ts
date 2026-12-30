@@ -4,7 +4,7 @@
  */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   auditPluginPermissions,
   checkPluginCompatibility,
@@ -155,6 +155,7 @@ import {
 } from "../native/native-files.js";
 import { shellMessagesDir } from "../native/shell-template.js";
 import { BACKGROUND_BUNDLE_FILE, bundleBackgroundScript } from "../native/background-bundle.js";
+import { ejectedAppHookWarnings, ejectedBackgroundWarnings } from "../native/ejected-checks.js";
 
 /** Everything a sync added or changed, for the summary. */
 export interface SyncResult {
@@ -358,52 +359,6 @@ function describeAppHooks(
     any: { android: withAny(android), ios: withAny(ios) },
     backgroundTasks,
   };
-}
-
-/**
- * Warnings for an ejected project made from a template older than app lifecycle hooks: sync doesn't
- * update its `AndroidManifest.xml`, `WefterApplication.kt` or `PluginHost.swift`, so the hooks of its
- * plugins would never run (or, on iOS, not compile).
- */
-function ejectedAppHookWarnings(manifestPath: string, iosAppDirPath: string, hooks: AppHooksSummary): string[] {
-  // Ejected projects wanted freedom. Now they own the mess. All we can do is point at it and say "well, shit".
-  const warnings: string[] = [];
-  const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf-8") : "");
-  if (hooks.any.android.length > 0 && !/android:name="[\w.]*WefterApplication"/.test(read(manifestPath))) {
-    warnings.push(
-      `${hooks.any.android.map((n) => `"${n}"`).join(", ")} declare Android app lifecycle hooks, but this ` +
-        `ejected project has no WefterApplication, so they never run. Copy WefterApplication.kt from the ` +
-        `Android template and set android:name=".WefterApplication" on <application>.`,
-    );
-  }
-  const iosUsesHooks = hooks.any.ios.length > 0 || hooks.backgroundTasks.length > 0;
-  if (iosUsesHooks && !read(join(iosAppDirPath, "PluginHost.swift")).includes("GeneratedRegistry.pluginTypes")) {
-    const names = [...new Set([...hooks.any.ios, ...hooks.backgroundTasks.map((t) => t.plugin)])];
-    warnings.push(
-      `${names.map((n) => `"${n}"`).join(", ")} use iOS app lifecycle hooks, but this ejected project's ` +
-        `PluginHost.swift, WefterPlugin.swift and AppDelegate.swift predate them. Copy them from the iOS template.`,
-    );
-  }
-  return warnings;
-}
-
-/**
- * Warnings for an ejected project made before `BackgroundBridge`, which background jobs call plugins
- * through: the plugins that use it don't compile without it.
- */
-function ejectedBackgroundWarnings(androidDir: string, iosDir: string, plugins: DiscoveredPlugin[]): string[] {
-  const users = plugins
-    .map((p) => p.manifest.name)
-    .filter((n) => ["background", "notifications", "push-notification"].includes(n));
-  if (users.length === 0) return [];
-  const missing = [join(androidDir, "BackgroundBridge.kt"), join(iosDir, "BackgroundBridge.swift")]
-    .filter((file) => !existsSync(file))
-    .map((file) => basename(file));
-  if (missing.length === 0) return [];
-  return [
-    `${users.map((n) => `"${n}"`).join(", ")} ${users.length === 1 ? "needs" : "need"} ${missing.join(" and ")}, which this ejected project doesn't have. Copy ` +
-      `${missing.length === 1 ? "it" : "them"} from the templates (add the Swift file to the Xcode project).`,
-  ];
 }
 
 /**
@@ -626,11 +581,16 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
       await generateIosIcons(projectDir, config.icon, iosAppIconSetDir);
     }
 
+    const usesNotificationIcon = androidPlugins.some(
+      (p) =>
+        p.manifest.android?.usesNotificationIcon === true ||
+        p.manifest.permissions.android.includes("android.permission.POST_NOTIFICATIONS"),
+    );
     const notificationWarnings = await generateNotificationIcon(
       projectDir,
       config.notifications,
       resDir,
-      androidPlugins.some((p) => p.manifest.name === "notifications"),
+      usesNotificationIcon,
     );
 
     const resolvedSplash = resolveSplash(config);
@@ -679,12 +639,10 @@ export async function sync(projectDir: string, options: SyncOptions = {}): Promi
     injectLocalizationAndroid(resDir, manifestPath, messages);
     injectLocalizationIos(iosInfoPlistPathVar, iosResourcesDir, messages);
 
-    const backgroundWarnings = await bundleBackgroundScript(
-      projectDir,
-      config,
-      plugins.map((p) => p.manifest.name),
-      [join(dirname(webAssetsDir), BACKGROUND_BUNDLE_FILE), join(iosResourcesDir, BACKGROUND_BUNDLE_FILE)],
-    );
+    const backgroundWarnings = await bundleBackgroundScript(projectDir, config, plugins, [
+      join(dirname(webAssetsDir), BACKGROUND_BUNDLE_FILE),
+      join(iosResourcesDir, BACKGROUND_BUNDLE_FILE),
+    ]);
 
     copyNativeFilesAndroid(projectDir, config, androidAppModuleDir(projectDir));
     copyNativeFilesIos(projectDir, config, iosResourcesDir);

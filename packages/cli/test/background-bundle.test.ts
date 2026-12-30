@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { runInNewContext } from "node:vm";
-import { BACKGROUND_PLUGIN, bundleBackgroundScript } from "../src/native/background-bundle.js";
+import { PluginManifestSchema, type DiscoveredPlugin } from "@wefterjs/registry-codegen";
+import { bundleBackgroundScript } from "../src/native/background-bundle.js";
 import { WefterConfigSchema, type WefterConfig } from "../src/config/wefter-config-schema.js";
 
 let projectDir: string;
@@ -23,6 +24,17 @@ function config(entry?: string): WefterConfig {
   });
 }
 
+function runnerPlugin(name = "acme-bg", pkg = "acme-bg"): DiscoveredPlugin {
+  return {
+    packageDir: join(projectDir, "node_modules", pkg),
+    manifest: PluginManifestSchema.parse({
+      name,
+      manifestVersion: 6,
+      backgroundRunner: { runtime: `${pkg}/runtime`, ready: `${pkg}/ready` },
+    }),
+  };
+}
+
 /** Runs the bundle as the native runner does, with `window` present outside it, and returns what it reported. */
 function run(): { seen: Record<string, unknown>; posted: unknown[] } {
   const seen: Record<string, unknown> = {};
@@ -37,15 +49,15 @@ beforeEach(() => {
   outFile = join(projectDir, "out.js");
   write("package.json", JSON.stringify({ name: "app", type: "module", sideEffects: false }));
   const exports = { "./runtime": "./runtime.js", "./ready": "./ready.js" };
-  write("node_modules/@wefterjs/background/package.json", JSON.stringify({ type: "module", exports }));
-  write("node_modules/@wefterjs/background/runtime.js", "seen.order = ['runtime'];");
-  write("node_modules/@wefterjs/background/ready.js", "seen.order.push('ready');");
+  write("node_modules/acme-bg/package.json", JSON.stringify({ type: "module", exports }));
+  write("node_modules/acme-bg/runtime.js", "seen.order = ['runtime'];");
+  write("node_modules/acme-bg/ready.js", "seen.order.push('ready');");
 });
 afterEach(() => {
   rmSync(projectDir, { recursive: true, force: true });
 });
 
-const bundle = (entry?: string, plugins = [BACKGROUND_PLUGIN]) =>
+const bundle = (entry?: string, plugins: DiscoveredPlugin[] = [runnerPlugin()]) =>
   bundleBackgroundScript(projectDir, config(entry), plugins, [outFile]);
 
 describe("bundleBackgroundScript", () => {
@@ -75,10 +87,13 @@ describe("bundleBackgroundScript", () => {
     expect(existsSync(outFile)).toBe(false);
   });
 
-  it("explains a missing script, a missing plugin and a script that doesn't compile", async () => {
+  it("explains a missing script, a missing runner, multiple runners, and a script that doesn't compile", async () => {
     await expect(bundle("src/nope.ts")).rejects.toThrow("points to src/nope.ts, which doesn't exist");
     write("src/background.ts", "import './gone';");
-    await expect(bundle("src/background.ts", [])).rejects.toThrow("wefter add @wefterjs/background");
+    await expect(bundle("src/background.ts", [])).rejects.toThrow('declares "backgroundRunner"');
+    await expect(bundle("src/background.ts", [runnerPlugin("bg-one"), runnerPlugin("bg-two")])).rejects.toThrow(
+      'Multiple plugins declare "backgroundRunner"',
+    );
     await expect(bundle("src/background.ts")).rejects.toThrow(/doesn't compile:\n.*background\.ts:1: .*gone/);
   });
 });
