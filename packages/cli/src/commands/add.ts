@@ -4,20 +4,52 @@
  */
 
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { pluginCapabilities, scanPlugins, type DiscoveredPlugin } from "@wefterjs/registry-codegen";
+import { writeCapabilityLock } from "../plugins/capability-lock.js";
 import { loadWefterConfig, pluginsDirPath } from "../config/project-paths.js";
 import { fetchNpmPackageInfo } from "../plugins/npm-registry.js";
 
 /** An npm package name, optionally scoped, with an optional version or tag. */
 const PACKAGE_SPEC_PATTERN = /^(@[a-z0-9-]+\/[a-z0-9-]+|[a-z0-9-]+)(@[\w.\-^~]+)?$/;
 
-/** Outcome of {@link add}. `installHint` is the command that installs the plugin. */
+/**
+ * Outcome of {@link add}. `installHint` is the command that installs the plugin. `capabilities` is what
+ * the plugin asks for, or `null` when its `plugin.json` can't be read yet (not installed): sync then asks
+ * for them.
+ */
 export interface AddResult {
   added: boolean;
   alreadyDeclared: boolean;
   issues: string[];
   resolvedVersion: string;
   installHint: string;
+  capabilities: string[] | null;
+}
+
+/** How {@link add} gets the user's consent to a plugin's capabilities. */
+export interface AddOptions {
+  /** Accept the plugin's capabilities without asking (`--yes`, for CI). */
+  yes?: boolean;
+  /** Shows the capabilities and resolves `true` to accept them. Without it (and `yes`), `add` refuses. */
+  confirm?: (plugin: string, capabilities: string[]) => Promise<boolean>;
+}
+
+/**
+ * The plugin's `plugin.json`, read from the local folder it was added from or the installed copy, or
+ * `null` when there is none yet.
+ */
+function readAddedPlugin(projectDir: string, pluginsDir: string, info: ResolvedPackageInfo): DiscoveredPlugin | null {
+  // npm says it installed the thing. npm says a lot of things. Go and look for ourselves.
+  const candidates: string[] = [];
+  const local = /^(file|link):(.*)$/.exec(info.depSpec);
+  if (local) candidates.push(resolve(projectDir, local[2]));
+  candidates.push(join(pluginsDir, info.name));
+  for (const dir of candidates) {
+    if (!existsSync(join(dir, "plugin.json"))) continue;
+    return scanPlugins(dirname(dir), [basename(dir)])[0] ?? null;
+  }
+  return null;
 }
 
 /**
@@ -176,11 +208,11 @@ function addToPackageJsonDeps(projectDir: string, name: string, depSpec: string)
 }
 
 /** Adds a plugin to the project. Does nothing if it is already declared. */
-export async function add(projectDir: string, packageSpec: string): Promise<AddResult> {
+export async function add(projectDir: string, packageSpec: string, options: AddOptions = {}): Promise<AddResult> {
   const resolvedInfo = await resolvePackageInfo(projectDir, packageSpec);
 
   const config = loadWefterConfig(projectDir);
-  void pluginsDirPath(projectDir, config);
+  const pluginsDir = pluginsDirPath(projectDir, config);
 
   const rawConfig = readRawConfig(projectDir);
   const existingPlugins = Array.isArray(rawConfig.plugins) ? (rawConfig.plugins as string[]) : [];
@@ -191,8 +223,32 @@ export async function add(projectDir: string, packageSpec: string): Promise<AddR
       issues: [],
       resolvedVersion: resolvedInfo.version,
       installHint: "",
+      capabilities: null,
     };
   }
+
+  const plugin = readAddedPlugin(projectDir, pluginsDir, resolvedInfo);
+  const capabilities = plugin ? pluginCapabilities(plugin) : null;
+  if (plugin && capabilities && capabilities.length > 0 && !options.yes) {
+    const refuse = (issue: string): AddResult => ({
+      added: false,
+      alreadyDeclared: false,
+      issues: [issue],
+      resolvedVersion: resolvedInfo.version,
+      installHint: "",
+      capabilities,
+    });
+    if (!options.confirm) {
+      return refuse(
+        `${resolvedInfo.name} asks for capabilities that need your consent. Run \`wefter add\` in a terminal ` +
+          `to review them, or pass --yes to accept them.`,
+      );
+    }
+    if (!(await options.confirm(resolvedInfo.name, capabilities)))
+      return refuse("Not added: capabilities not accepted.");
+  }
+  if (plugin && capabilities)
+    writeCapabilityLock(projectDir, { [plugin.manifest.name]: capabilities }, { merge: true });
 
   addToPackageJsonDeps(projectDir, resolvedInfo.name, resolvedInfo.depSpec);
 
@@ -207,6 +263,7 @@ export async function add(projectDir: string, packageSpec: string): Promise<AddR
     issues: [],
     resolvedVersion: resolvedInfo.version,
     installHint,
+    capabilities,
   };
 }
 

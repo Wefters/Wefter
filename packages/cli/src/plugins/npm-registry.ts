@@ -55,3 +55,39 @@ export async function fetchNpmPackageInfo(spec: string): Promise<NpmPackageInfo>
     description: data.description,
   };
 }
+
+/** The npm keyword Wefter plugins publish with, so `wefter search` can find them. */
+export const PLUGIN_KEYWORD = "wefter-plugin";
+
+/** A plugin package found on npm. */
+export interface NpmPluginSearchResult {
+  name: string;
+  version: string;
+  description?: string;
+  /** The package's npm page. */
+  npmUrl?: string;
+}
+
+/**
+ * Searches the public npm registry for packages with the `wefter-plugin` keyword matching `term`, best
+ * matches first.
+ *
+ * @throws {Error} When the registry can't be reached or fails.
+ */
+export async function searchNpmPlugins(term: string, size = 20): Promise<NpmPluginSearchResult[]> {
+  const text = `keywords:${PLUGIN_KEYWORD}${term.trim() ? ` ${term.trim()}` : ""}`;
+  const url = `${NPM_REGISTRY}/-/v1/search?text=${encodeURIComponent(text)}&size=${size}`;
+  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`npm registry returned HTTP ${res.status} for the search.`);
+  const data = (await res.json()) as {
+    objects?: Array<{
+      package?: { name?: string; version?: string; description?: string; links?: { npm?: string } };
+    }>;
+  };
+  return (data.objects ?? [])
+    .map((o) => o.package)
+    .filter((p): p is { name: string; version: string; description?: string; links?: { npm?: string } } =>
+      Boolean(p?.name && p.version),
+    )
+    .map((p) => ({ name: p.name, version: p.version, description: p.description, npmUrl: p.links?.npm }));
+}

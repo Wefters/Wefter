@@ -43,6 +43,8 @@ private const val BLANK_URL = "about:blank"
 private val FRAME_SCHEMES = setOf("http", "https", "about", "data", "blob")
 /** How often the web renderer may crash before giving up and showing a fallback message. */
 private const val MAX_RENDER_PROCESS_RETRIES = 3
+/** Crashes further apart than this are counted from zero again. */
+private const val RENDER_PROCESS_CRASH_WINDOW_MS = 60_000L
 
 private const val SPLASH_FADE_TRANSITION_MS = 200L
 /** How long to wait for the dev server before treating it as unreachable. */
@@ -90,6 +92,7 @@ class MainActivity : AppCompatActivity() {
 
     private var usingDevServer = false
     private var renderProcessCrashCount = 0
+    private var lastRenderProcessCrashAt = 0L
 
     private lateinit var runtimePermissions: RuntimePermissions
     private lateinit var chromeClient: WefterChromeClient
@@ -250,16 +253,28 @@ class MainActivity : AppCompatActivity() {
      * @return Whether a page was restored.
      */
     private fun restoreWebViewState(savedInstanceState: Bundle): Boolean {
+        // Android hands us back a Bundle and a prayer. Dev server builds skip it, because restoring a stale
+        // localhost page is how you lose an hour wondering why your fucking change isn't showing.
         if (isDevServerBuild()) return false
         return webView.restoreState(savedInstanceState)?.let { it.size > 0 } ?: false
     }
 
-    /** Stops telling this activity's web view about new links and events, and tells the plugins. */
+    /**
+     * Stops telling this activity's web view about new links and events, tells the plugins, and destroys the web
+     * views. Android does not do the last part: the page would keep running without a screen, next to the one
+     * a reopened app loads, and still call plugins.
+     */
     override fun onDestroy() {
         DeepLinkInbox.setListener(null)
         EventInbox.setListener(null)
         if (::webWindows.isInitialized) webWindows.closeAll()
         plugins.forEach { it.onDestroy() }
+        handler.removeCallbacksAndMessages(null)
+        if (::dispatcher.isInitialized) dispatcher.close()
+        root.removeAllViews()
+        splashOverlay?.destroy()
+        splashOverlay = null
+        if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
     }
 
@@ -452,6 +467,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Serves a bundled file through the asset loader, adding the Content Security Policy header. */
     private fun interceptWithCsp(request: WebResourceRequest): WebResourceResponse? {
+        // WebViewAssetLoader can't add a CSP header on its own, because of course it fucking can't. So we do it.
         val response = assetLoader.shouldInterceptRequest(request.url) ?: return null
         val headers =
                 (response.responseHeaders
@@ -554,15 +570,27 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    /** Replaces the web view after its renderer crashes, up to a limit. */
+                    /**
+                     * Replaces the web view after its renderer is gone. Only real crashes count toward the
+                     * fallback message, and only when they come within a minute of each other: Android also
+                     * ends the renderer of an app in the background to free memory, and that is not a crash.
+                     */
                     override fun onRenderProcessGone(
                             view: WebView,
                             detail: RenderProcessGoneDetail
                     ): Boolean {
+                        val lastUrl = view.url?.let(Uri::parse)?.takeIf(::isOwnOrigin)
                         root.removeView(view)
                         view.destroy()
 
-                        renderProcessCrashCount++
+                        if (detail.didCrash()) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastRenderProcessCrashAt > RENDER_PROCESS_CRASH_WINDOW_MS) {
+                                renderProcessCrashCount = 0
+                            }
+                            lastRenderProcessCrashAt = now
+                            renderProcessCrashCount++
+                        }
                         if (renderProcessCrashCount > MAX_RENDER_PROCESS_RETRIES) {
                             showRendererDeadFallback()
                         } else {
@@ -575,7 +603,14 @@ class MainActivity : AppCompatActivity() {
                                             ViewGroup.LayoutParams.MATCH_PARENT
                                     )
                             )
-                            loadInitialContent(preferDevServer = usingDevServer)
+                            if (lastUrl != null) {
+                                // Back to the page the user was on, not the start screen like nothing happened.
+                                usingDevServer = lastUrl.host == devServerHost && isDevServerBuild()
+                                if (usingDevServer) armDevServerWatchdog()
+                                webView.loadUrl(lastUrl.toString())
+                            } else {
+                                loadInitialContent(preferDevServer = usingDevServer)
+                            }
                         }
                         return true
                     }
@@ -720,6 +755,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Shows the "unreachable" message once, clears the page and schedules a retry. */
     private fun handleDevServerUnreachable() {
+        // Dev server's dead. Probably you hit Ctrl+C. One toast, not fifty, because spamming toasts is a war crime.
         clearDevServerWatchdog()
         if (!usingDevServer) return
         usingDevServer = false
@@ -746,6 +782,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Shown when the web renderer keeps crashing. */
     private fun showRendererDeadFallback() {
+        // The WebView renderer shat itself and died. We put up a polite white screen and pretend it's fine.
         val message =
                 TextView(this).also {
                     it.text = WefterText.get(this, "app.crashed")

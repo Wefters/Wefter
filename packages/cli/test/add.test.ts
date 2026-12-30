@@ -57,6 +57,7 @@ describe("add command", () => {
       issues: [],
       resolvedVersion: "1.2.3",
       installHint: "npm install @wefterjs/camera@1.2.3",
+      capabilities: null,
     });
 
     const config = JSON.parse(readFileSync(join(projectDir, "wefter.config.json"), "utf-8"));
@@ -148,6 +149,7 @@ describe("add command", () => {
       issues: [],
       resolvedVersion: "0.0.1",
       installHint: "",
+      capabilities: null,
     });
   });
 
@@ -170,5 +172,63 @@ describe("add command", () => {
 
     const config = JSON.parse(readFileSync(join(projectDir, "wefter.config.json"), "utf-8"));
     expect(config.plugins).toEqual(["@wefterjs/unpublished-plugin"]);
+  });
+});
+
+describe("add: capability consent", () => {
+  /** A local plugin asking for the camera permission and a launch hook. */
+  function makeLocalPlugin(): string {
+    const dir = join(localRepoDir, "acme-camera");
+    mkdirSync(join(dir, "android"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "acme-camera", version: "1.0.0" }));
+    writeFileSync(
+      join(dir, "plugin.json"),
+      JSON.stringify({
+        name: "acme-camera",
+        manifestVersion: 5,
+        permissions: { android: ["android.permission.CAMERA"] },
+      }),
+    );
+    writeFileSync(
+      join(dir, "android/AcmeCameraPlugin.kt"),
+      "class AcmeCameraPlugin {\n  companion object {\n    fun onApplicationCreate(app: Application) {}\n  }\n}\n",
+    );
+    return dir;
+  }
+
+  const capabilities = ["Android app hook: onApplicationCreate", "Android permission: android.permission.CAMERA"];
+  const lock = () => JSON.parse(readFileSync(join(projectDir, "wefter.capabilities.lock.json"), "utf-8"));
+
+  it("shows the capabilities, adds the plugin once accepted and records them", async () => {
+    setup();
+    const dir = makeLocalPlugin();
+    const seen: string[][] = [];
+
+    const result = await add(projectDir, dir, { confirm: async (_name, caps) => (seen.push(caps), true) });
+
+    expect(result.added).toBe(true);
+    expect(seen).toEqual([capabilities]);
+    expect(lock()).toEqual({ plugins: { "acme-camera": capabilities } });
+  });
+
+  it("doesn't add the plugin when the capabilities are declined", async () => {
+    setup();
+    const result = await add(projectDir, makeLocalPlugin(), { confirm: async () => false });
+
+    expect(result).toMatchObject({ added: false, issues: ["Not added: capabilities not accepted."] });
+    expect(JSON.parse(readFileSync(join(projectDir, "wefter.config.json"), "utf-8")).plugins).toEqual([]);
+  });
+
+  it("refuses without a way to ask, unless --yes accepts them", async () => {
+    setup();
+    const dir = makeLocalPlugin();
+
+    const refused = await add(projectDir, dir);
+    expect(refused.added).toBe(false);
+    expect(refused.issues[0]).toContain("--yes");
+
+    const accepted = await add(projectDir, dir, { yes: true });
+    expect(accepted).toMatchObject({ added: true, capabilities });
+    expect(lock().plugins["acme-camera"]).toEqual(capabilities);
   });
 });

@@ -10,6 +10,7 @@
  * - `PERMISSION_DENIED`: the user or OS refused a permission the method needs.
  * - `FORBIDDEN_ORIGIN`: the page's origin may not call that plugin (another site in a frame, see
  *   `frames` in `wefter.config.json`).
+ * - `NOT_AVAILABLE_IN_BACKGROUND`: a background script called a method that needs the app's screen.
  * - `UNKNOWN_METHOD`: the plugin has no such method.
  * - `UNKNOWN`: anything else.
  */
@@ -22,6 +23,7 @@ export type WefterErrorCode =
   | "PLUGIN_THREW"
   | "PERMISSION_DENIED"
   | "FORBIDDEN_ORIGIN"
+  | "NOT_AVAILABLE_IN_BACKGROUND"
   | "UNKNOWN_METHOD"
   | "UNKNOWN";
 

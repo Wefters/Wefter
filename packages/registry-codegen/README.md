@@ -30,7 +30,7 @@ Wefter avoids runtime reflection when routing bridge calls to native Kotlin or S
 
 - `scanPlugins`: Traverses `node_modules` or a designated plugins directory to discover packages containing a valid `plugin.json` manifest.
 - `validatePluginDirectory`: Verifies that a plugin conforms to required conventions, checking that declared methods exist in native source files and that required permissions are documented.
-- `PluginManifestSchema`: Zod schema specifying valid manifest fields including permissions, methods, hooks, Android Gradle dependencies, and iOS CocoaPods or Swift Package Manager configurations.
+- `PluginManifestSchema`: Zod schema specifying valid manifest fields including permissions, methods, hooks, Android Gradle dependencies, platforms (BoMs), Maven repositories and local `.aar` files, and iOS Swift Package Manager packages and local `.xcframework`s. CocoaPods is not supported: wrap a pod-only SDK as an `.xcframework`.
 
 ### Native source parsing
 

@@ -161,6 +161,8 @@ final class WebGeolocation: NSObject, WKScriptMessageHandler, CLLocationManagerD
 
     /// Starts location updates, asking for permission first when the user has not answered yet.
     private func start() {
+        // iOS says "denied" even when Location Services are just off, and checking which one blocks the main
+        // thread. Apple, what the actual fuck.
         guard Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") != nil else {
             ViewController.warnInConsole(
                 webView,

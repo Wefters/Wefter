@@ -8,11 +8,25 @@ on:
         required: true
         type: boolean
         default: false
+      dry_run:
+        description: "Only check, build and test; publish nothing"
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: publish-core
+
+permissions:
+  contents: read
 
 jobs:
   prepare:
-    name: Build & Test @wefterjs/core
+    name: Check, build & test @wefterjs/core
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,17 +40,29 @@ jobs:
           node-version: 24
           cache: pnpm
 
+      - name: Check the version
+        id: check
+        env:
+          BETA: ${{ inputs.beta }}
+          REF: ${{ github.ref }}
+        run: node .github/scripts/check-release.mjs core
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build & test @wefterjs/core
         run: |
-          pnpm --filter @wefterjs/core build
+          pnpm --filter @wefterjs/core... build
           pnpm --filter @wefterjs/core test
+
+      - name: List the files of the package
+        working-directory: packages/core
+        run: npm pack --dry-run
 
   publish:
     name: Publish @wefterjs/core
     needs: prepare
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.beta && 'npm-beta' || 'npm-production' }}
     permissions:
@@ -68,14 +94,27 @@ jobs:
             pkg.private = false;
             fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
           '
-          pnpm --filter @wefterjs/core build
+          pnpm --filter @wefterjs/core... build
 
-      - name: Publish to npm via OIDC (beta)
-        if: inputs.beta
+      - name: Publish to npm via OIDC
         working-directory: packages/core
-        run: npm publish --provenance --access public --tag beta
+        run: npm publish --provenance --access public --tag ${{ inputs.beta && 'beta' || 'latest' }}
 
-      - name: Publish to npm via OIDC (production)
-        if: ${{ !inputs.beta }}
-        working-directory: packages/core
-        run: npm publish --provenance --access public
+  release:
+    name: Tag and GitHub release
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "@wefterjs/core $VERSION" \
+            --notes "Install: \`npm install @wefterjs/core@$VERSION\`
+
+          What changed: https://wefter.dev/changelog/core" --latest=false ${{ inputs.beta && '--prerelease' || '' }}

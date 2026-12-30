@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { checkSyncFreshness, writeSyncMarker } from "../src/plugins/sync-freshness.js";
+import { checkSyncFreshness, isWebBuildNewerThanSync, writeSyncMarker } from "../src/plugins/sync-freshness.js";
 
 let dir: string;
 
@@ -68,5 +68,22 @@ describe("checkSyncFreshness", () => {
     const result = checkSyncFreshness(dir);
     expect(result.fresh).toBe(false);
     expect(result.reason).toMatch(/unknown →/);
+  });
+});
+
+describe("isWebBuildNewerThanSync", () => {
+  it("tells a web build made after the last sync from one made before it", () => {
+    dir = mkdtempSync(join(tmpdir(), "wefter-freshness-"));
+    const index = join(dir, "dist/index.html");
+    expect(isWebBuildNewerThanSync(dir, "dist")).toBe(false);
+    mkdirSync(join(dir, "dist"));
+    writeFileSync(index, "");
+    writeSyncMarker(dir);
+
+    const now = Date.now() / 1000;
+    utimesSync(index, now - 60, now - 60);
+    expect(isWebBuildNewerThanSync(dir, "dist")).toBe(false);
+    utimesSync(index, now + 60, now + 60);
+    expect(isWebBuildNewerThanSync(dir, "dist")).toBe(true);
   });
 });

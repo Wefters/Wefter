@@ -1,6 +1,6 @@
 {
   "name": "@wefterjs/registry-codegen",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -13,14 +13,17 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "build:watch": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "test": "vitest run",
     "generate": "pnpm build && node dist/generate.js"
   },
   "dependencies": {
+    "semver": "^7.8.5",
     "zod": "^4.5.4"
   },
   "devDependencies": {
     "@types/node": "^26.5.0",
+    "@types/semver": "^7.8.0",
     "typescript": "~6.0.3",
     "vitest": "^5.0.0"
   }

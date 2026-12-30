@@ -93,6 +93,8 @@ public final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
     /// - Returns: The body, status (`206` for a range, otherwise `200`) and extra headers. Invalid ranges get
     ///   the whole file.
     private static func resolveRangeIfPresent(_ rangeHeader: String?, fullData: Data) -> (Data, Int, [String: String]) {
+        // HTTP Range requests, because <video> refuses to play shit without them. Off-by-one central: the end
+        // byte is inclusive. Yes, inclusive. Whoever decided that owes us a beer.
         guard let rangeHeader, rangeHeader.hasPrefix("bytes=") else {
             return (fullData, 200, [:])
         }

@@ -59,6 +59,11 @@ android {
         buildConfig = true
     }
 
+    // Plugins' resources (resources/android/ in each plugin), copied to src/main/res-plugins/<plugin> by
+    // `wefter sync`. Replaced on every sync.
+    // WEFTER-PLUGIN-RES-START
+    // WEFTER-PLUGIN-RES-END
+
     flavorDimensions += "environment"
     productFlavors {
         create("development") {

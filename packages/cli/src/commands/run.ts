@@ -20,6 +20,7 @@ import {
   resolvePhysicalIosDevice,
   restartIosDeviceApp,
 } from "../native/ios-device.js";
+import { withoutDevServerAndroid, withoutDevServerIos } from "../native/without-dev-server.js";
 import { checkInfoPlistPermissionKeys } from "../native/check-info-plist-permissions.js";
 import {
   androidNamespace,
@@ -33,7 +34,7 @@ import {
 } from "../config/project-paths.js";
 import type { WefterConfig } from "../config/wefter-config-schema.js";
 import { runTransactionalSync } from "../utils/transactional-sync.js";
-import { checkSyncFreshness } from "../plugins/sync-freshness.js";
+import { checkSyncFreshness, isWebBuildNewerThanSync } from "../plugins/sync-freshness.js";
 import { resolveRegisteredPlugins, unresolvedRegisteredPlugins } from "../plugins/registry.js";
 import { runHook } from "../hooks/run-hook.js";
 import { step } from "../ui/steps.js";
@@ -51,6 +52,8 @@ export interface RunOptions {
    * left running when the run fails.
    */
   devServer?: DevServer;
+  /** Set by `run all`, which has already warned about an old web build. */
+  partOfAll?: boolean;
 }
 
 /** iOS run options; `simulator` picks a simulator and `device` picks a physical iOS device. */
@@ -93,6 +96,14 @@ function environmentOf(config: WefterConfig, env: string) {
 function assertSynced(projectDir: string): void {
   const freshness = checkSyncFreshness(projectDir);
   if (!freshness.fresh) throw new Error(freshness.reason);
+}
+
+/** Warns when the app would open an older web build than the one in `webDir`. */
+function warnOldWebBuild(projectDir: string, webDir: string): void {
+  if (!isWebBuildNewerThanSync(projectDir, webDir)) return;
+  logger.warn(
+    `${webDir} was built after the last sync, so the app opens the older web build. Run \`wefter sync\` first.`,
+  );
 }
 
 /** Warns about plugins listed in the config but not installed. */
@@ -142,6 +153,7 @@ export async function run(projectDir: string, options: RunOptions): Promise<RunS
   const config = loadWefterConfig(projectDir);
   const environment = environmentOf(config, options.env);
   assertSynced(projectDir);
+  if (!options.watch && !options.partOfAll) warnOldWebBuild(projectDir, config.webDir);
   warnUnresolved(unresolvedRegisteredPlugins(pluginsDirPath(projectDir, config), config.plugins));
 
   const device = await resolveAdbDevice();
@@ -176,9 +188,11 @@ export async function run(projectDir: string, options: RunOptions): Promise<RunS
     }
 
     const buildInstallLaunch = async () => {
-      const { apkPath } = await step(`Building Android app (${options.env})`, (s) =>
-        buildAndroid(projectDir, config, options.env, false, { onProgress: s.detail }),
-      );
+      const { apkPath } = await step(`Building Android app (${options.env})`, (s) => {
+        const build = () => buildAndroid(projectDir, config, options.env, false, { onProgress: s.detail });
+        // An earlier `--watch` run leaves its address in the project; without `--watch` the app must not use it.
+        return options.watch ? build() : withoutDevServerAndroid(androidBuildGradlePath(projectDir), build);
+      });
       await step(`Installing on ${targetName}`, () => installAndroidApp(target, apkPath!));
       await step("Launching app", () => launchAndroidApp(target));
     };
@@ -226,6 +240,7 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
   const config = loadWefterConfig(projectDir);
   const environment = environmentOf(config, options.env);
   assertSynced(projectDir);
+  if (!options.watch && !options.partOfAll) warnOldWebBuild(projectDir, config.webDir);
 
   const pluginsDir = pluginsDirPath(projectDir, config);
   const resolved = resolveRegisteredPlugins(pluginsDir, config.plugins);
@@ -258,12 +273,18 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
 
     const bundleId = iosBundleId(config, options.env);
 
+    /** Builds the app; without `--watch`, ignoring the address an earlier `--watch` run left in the project. */
+    const buildForRun = (target: Parameters<typeof buildIos>[4]) => {
+      const build = () => buildIos(projectDir, config, options.env, false, target);
+      return options.watch ? build() : withoutDevServerIos(iosBuildConfigPath(projectDir), build);
+    };
+
     if (options.device) {
       const physicalDevice = await resolvePhysicalIosDevice(options.device);
 
       const buildInstallLaunch = async () => {
         const { appPath } = await step(`Building iOS app (${options.env})`, (s) =>
-          buildIos(projectDir, config, options.env, false, { device: physicalDevice.udid, onProgress: s.detail }),
+          buildForRun({ device: physicalDevice.udid, onProgress: s.detail }),
         );
         await step(`Installing on ${physicalDevice.name}`, () => installIosDeviceApp(appPath, physicalDevice.id));
         await step("Launching app", () => launchIosDeviceApp(bundleId, physicalDevice.id));
@@ -295,7 +316,7 @@ export async function runIos(projectDir: string, options: IosRunOptions): Promis
 
     const buildInstallLaunch = async () => {
       const { appPath } = await step(`Building iOS app (${options.env})`, (s) =>
-        buildIos(projectDir, config, options.env, false, { simulator: simulator.udid, onProgress: s.detail }),
+        buildForRun({ simulator: simulator.udid, onProgress: s.detail }),
       );
       await step(`Installing on ${simulator.name}`, () => installIosApp(appPath, simulator.udid));
       await step("Launching app", () => launchIosApp(bundleId, simulator.udid));
@@ -362,6 +383,7 @@ export async function runAll(projectDir: string, options: RunAllOptions): Promis
   const config = loadWefterConfig(projectDir);
   const environment = environmentOf(config, options.env);
   assertSynced(projectDir);
+  if (!options.watch) warnOldWebBuild(projectDir, config.webDir);
 
   const platforms: RunPlatform[] = ["android"];
   if ((options.hostPlatform ?? process.platform) === "darwin") {
@@ -377,6 +399,7 @@ export async function runAll(projectDir: string, options: RunAllOptions): Promis
     env: options.env,
     lan: options.lan,
     devServer: devServer ?? undefined,
+    partOfAll: true,
   };
   const start = (platform: RunPlatform) =>
     platform === "android"

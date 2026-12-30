@@ -97,11 +97,12 @@ internal class RuntimePermissions(private val activity: AppCompatActivity) {
 
     /**
      * Asks for those of [permissions] that can still be asked for, and reports where each stands
-     * afterwards. Must be called on the main thread.
+     * afterwards. Must be called on the main thread. Once the activity is destroyed nothing can be asked
+     * any more, so it only reports where they stand.
      */
     fun request(permissions: List<String>, onResult: (Map<String, PermissionState>) -> Unit) {
         val askable = permissions.filter { state(it) == PermissionState.PROMPT || state(it) == PermissionState.LIMITED }
-        if (askable.isEmpty()) {
+        if (askable.isEmpty() || activity.isDestroyed) {
             onResult(states(permissions))
             return
         }
@@ -134,6 +135,8 @@ internal class RuntimePermissions(private val activity: AppCompatActivity) {
                     isGranted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
 
     private fun startNext() {
+        // Android shits the bed if two permission dialogs overlap, so it's one at a time, in a fucking queue,
+        // like the post office.
         val next = queue.removeFirstOrNull() ?: return
         val toAsk = next.permissions.filter { state(it) == PermissionState.PROMPT || state(it) == PermissionState.LIMITED }
         if (toAsk.isEmpty()) {

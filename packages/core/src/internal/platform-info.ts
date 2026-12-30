@@ -1,3 +1,4 @@
+import { getBackgroundHost } from "./background-host.js";
 import { CORE_VERSION } from "./version.js";
 
 /** Version of the message format between core and the native shells. Raised on breaking bridge changes. */
@@ -24,6 +25,8 @@ export function getPlatformInfo(): PlatformInfo {
 
 /** Detects the platform from whichever native bridge was injected. */
 function detectPlatform(): PlatformInfo["platform"] {
+  const background = getBackgroundHost();
+  if (background) return background.platform;
   if (typeof window === "undefined") return "web";
   if (window.AndroidBridge) return "android";
   if (window.webkit?.messageHandlers?.WefterBridge) return "ios";
@@ -32,6 +35,8 @@ function detectPlatform(): PlatformInfo["platform"] {
 
 /** Reads the environment name the native shell injected (from `wefter.config` environments). */
 function getEnvironment(): string {
+  const background = getBackgroundHost();
+  if (background) return background.environment;
   if (typeof window === "undefined") return "unknown";
   if (window.AndroidBridge?.getEnvironment) return window.AndroidBridge.getEnvironment();
 

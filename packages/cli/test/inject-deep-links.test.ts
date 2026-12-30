@@ -121,21 +121,11 @@ describe("injectDeepLinksIos", () => {
     expect(xcconfig("development")).toContain("WEFTER_URL_SCHEME_1 = $(PRODUCT_BUNDLE_IDENTIFIER)");
   });
 
-  it("writes an entitlements file for an environment with domains and points its xcconfig at it", () => {
+  it("leaves entitlements to injectEntitlementsIos: no entitlements file and no CODE_SIGN_ENTITLEMENTS", () => {
     injectDeepLinksIos(plistPath, configDir, { development: shopDev, production: shop });
 
-    const entitlementsPath = iosEntitlementsPath(join(projectDir, "WefterBridge"), "production");
-    expect(xcconfig("production")).toContain(
-      "CODE_SIGN_ENTITLEMENTS = WefterBridge/Entitlements-production.entitlements",
-    );
-    expect(xcconfig("development")).not.toContain("CODE_SIGN_ENTITLEMENTS");
-    expect(existsSync(iosEntitlementsPath(join(projectDir, "WefterBridge"), "development"))).toBe(false);
-
-    if (process.platform === "darwin") {
-      expect(plistJson(entitlementsPath)["com.apple.developer.associated-domains"]).toEqual([
-        "applinks:shop.example.com",
-      ]);
-    }
+    expect(xcconfig("production")).not.toContain("CODE_SIGN_ENTITLEMENTS");
+    expect(existsSync(iosEntitlementsPath(join(projectDir, "WefterBridge"), "production"))).toBe(false);
   });
 
   it("gives the same files when run twice, and returns to the template when the links are removed", () => {
@@ -164,8 +154,7 @@ describe("injectDeepLinksIos", () => {
 
     expect(readFileSync(plistPath, "utf-8")).toContain("$(WEFTER_URL_SCHEME_1)");
     expect(xcconfig("production")).toBe(
-      "PRODUCT_NAME = X\n// WEFTER-DEEPLINKS-START\nWEFTER_URL_SCHEME_1 = myshop\n" +
-        "CODE_SIGN_ENTITLEMENTS = WefterBridge/Entitlements-production.entitlements\n// WEFTER-DEEPLINKS-END\n",
+      "PRODUCT_NAME = X\n// WEFTER-DEEPLINKS-START\nWEFTER_URL_SCHEME_1 = myshop\n// WEFTER-DEEPLINKS-END\n",
     );
   });
 

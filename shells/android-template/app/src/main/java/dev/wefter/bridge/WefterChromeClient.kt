@@ -217,6 +217,8 @@ internal class WefterChromeClient(
      * otherwise no permission is involved.
      */
     private fun withCamera(onReady: (Boolean) -> Unit) {
+        // Declare CAMERA in the manifest and Android makes you ask for it even to launch someone else's camera app.
+        // Don't declare it and nobody gives a shit. Logic!
         if (!permissions.isDeclared(Manifest.permission.CAMERA)) {
             onReady(true)
             return
@@ -289,6 +291,8 @@ internal class WefterChromeClient(
 
     /** Hands the picked files, or the photo or video just taken, to the page; nothing when cancelled. */
     private fun deliverFiles(resultCode: Int, data: Intent?) {
+        // File chooser results: clipData if Android feels like it, data if it doesn't, or the camera file we made
+        // ourselves if both are null. Three ways to say "here's a file". Thanks, Google, really helpful.
         val callback = fileCallback ?: return
         fileCallback = null
         val capture = captureFiles.firstOrNull { it.length() > 0 }

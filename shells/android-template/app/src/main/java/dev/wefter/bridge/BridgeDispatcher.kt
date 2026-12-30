@@ -73,6 +73,8 @@ internal constructor(
     private val modules = mutableMapOf<String, NativeModule>()
     private val hookSubscribers = mutableMapOf<String, MutableList<() -> Unit>>()
     private var webView: WebView? = null
+    /** Set once the screen is gone: calls still arriving or queued are dropped. */
+    @Volatile private var closed = false
 
     /** Asks for Android permissions; set by `MainActivity` before plugins are created. */
     internal lateinit var permissions: RuntimePermissions
@@ -93,6 +95,15 @@ internal constructor(
             }
         }
         WebViewCompat.addDocumentStartJavaScript(webView, bridgeScript(environment), access.bridgeOrigins)
+    }
+
+    /**
+     * Disconnects the bridge when the screen is destroyed. Calls that have not started are dropped, and results
+     * and events no longer go anywhere, since the page that waited for them is gone.
+     */
+    fun close() {
+        closed = true
+        webView = null
     }
 
     /** Runs [callback] whenever a lifecycle hook (such as `appReady`) fires. */
@@ -155,6 +166,7 @@ internal constructor(
                     return
                 }
         inBackground {
+            if (closed) return@inBackground
             try {
                 module.invoke(method, payload) { result ->
                     result.fold(
@@ -212,7 +224,7 @@ internal constructor(
     }
 
     private fun post(reply: (String) -> Unit, message: JSONObject) {
-        onMain { reply(message.toString()) }
+        onMain { if (!closed) reply(message.toString()) }
     }
 }
 
@@ -222,6 +234,7 @@ private fun mainThreadRunner(): (() -> Unit) -> Unit {
 }
 
 private fun bridgeThreadRunner(): (() -> Unit) -> Unit {
+    // One thread, one queue, zero race conditions. Add a second thread here and you're debugging alone, mate.
     val executor = Executors.newSingleThreadExecutor { Thread(it, "WefterBridge") }
     return { block -> executor.execute(block) }
 }

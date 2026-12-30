@@ -5,6 +5,19 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import semver from "semver";
+import { LATEST_MANIFEST_VERSION } from "@wefterjs/registry-codegen";
+import { CLI_VERSION, CORE_VERSION } from "../internal/version.js";
+
+/**
+ * The `wefter` range a new plugin starts with: this CLI's minor version up to the next major, which is
+ * where the plugin API may change. `1.3.2` → `>=1.3 <2`.
+ */
+export function wefterRangeFor(cliVersion: string): string {
+  const parsed = semver.parse(cliVersion);
+  if (!parsed) throw new Error(`Not a semver version: "${cliVersion}"`);
+  return `>=${parsed.major}.${parsed.minor} <${parsed.major + 1}`;
+}
 
 /** `my-plugin` → `MyPlugin`. */
 function toPascalCase(name: string): string {
@@ -34,12 +47,16 @@ export function createPlugin(targetDir: string, name: string): string {
       {
         name: `@yourorg/${name}`,
         version: "0.0.1",
+        keywords: ["wefter-plugin"],
         type: "module",
         main: "dist/index.js",
         types: "dist/index.d.ts",
-        files: ["dist", "plugin.json", "android", "ios", "i18n", "README.md"],
-        dependencies: {
-          "@wefterjs/core": "^0.0.1",
+        files: ["dist", "plugin.json", "android", "ios", "resources", "i18n", "README.md"],
+        peerDependencies: {
+          "@wefterjs/core": `^${CORE_VERSION}`,
+        },
+        devDependencies: {
+          "@wefterjs/core": `^${CORE_VERSION}`,
         },
       },
       null,
@@ -52,6 +69,9 @@ export function createPlugin(targetDir: string, name: string): string {
     JSON.stringify(
       {
         name,
+        manifestVersion: LATEST_MANIFEST_VERSION,
+        wefter: wefterRangeFor(CLI_VERSION),
+        platforms: ["android", "ios"],
         permissions: { android: [], ios: {} },
         methods: ["example"],
         hooks: [],
