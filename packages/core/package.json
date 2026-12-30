@@ -39,6 +39,7 @@
   "scripts": {
     "prebuild": "node scripts/gen-version.mjs",
     "build": "tsc -p tsconfig.json",
+    "build:watch": "node scripts/gen-version.mjs && tsc -p tsconfig.json --watch --preserveWatchOutput",
     "build:testpage": "esbuild src/test-only-global.ts --bundle --format=iife --outfile=dist/wefter-test-global.js",
     "pretest": "node scripts/gen-version.mjs",
     "test": "vitest run"

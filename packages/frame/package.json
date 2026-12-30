@@ -32,6 +32,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && esbuild src/global.ts --bundle --minify --format=iife --outfile=dist/wefter-frame.js",
+    "build:watch": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "test": "vitest run"
   },
   "devDependencies": {

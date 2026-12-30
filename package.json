@@ -5,6 +5,7 @@
   "packageManager": "pnpm@12.3.4",
   "scripts": {
     "build": "pnpm -r --if-present run build",
+    "build:watch": "pnpm -r --parallel --if-present run build:watch",
     "test": "pnpm -r --if-present run test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
